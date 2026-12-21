@@ -1,0 +1,11 @@
+{
+  "name": "software-factory",
+  "displayName": "Software Factory",
+  "version": "1.0.0",
+  "description": "Project-agnostic multi-agent Software Factory: 3-Gear Router, Foundation hotspot locking, up to 3 parallel branch-isolated Workers, read-only Verifier, blind-holdout Tester, Two-Stage Evaluator, and live n8n-style Factory Monitor.",
+  "suggestedPrompts": [
+    "Initialize the Software Factory for this repository",
+    "Open the Factory Monitor panel",
+    "factory: plan and execute a multi-agent sprint for the next feature"
+  ]
+}
