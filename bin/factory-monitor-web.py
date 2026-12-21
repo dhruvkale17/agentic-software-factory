@@ -61,10 +61,13 @@ def make_handler(default_workspace: str | None, data_dir: Path | None):
                 try:
                     while True:
                         snap = build_snapshot(data_dir, workspace_path=ws, selected_branch=branch)
+                        nodes = snap["state"].get("nodes") or {}
                         sig = json.dumps(
                             {
                                 "u": snap["state"].get("updated_at"),
                                 "p": snap["state"].get("phase"),
+                                "sm": (nodes.get("staging_merge") or {}).get("status"),
+                                "tc": (nodes.get("trunk_check") or {}).get("status"),
                                 "e": len(snap["recent_events"]),
                                 "b": snap["branch_diff"].get("branch"),
                                 "bu": snap.get("backlog", {}).get("updated_at"),

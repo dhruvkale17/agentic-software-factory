@@ -4,7 +4,8 @@
 Follows Antigravity's protojson hook contract by default:
 - PreToolUse allow: exit 0 + stdout '{"decision": "allow"}'
 - PreToolUse deny:  exit 0 + stdout '{"decision": "deny", "reason": "..."}'
-- PostToolUse/Stop: exit 0 + stdout '{}'
+- PostToolUse:      exit 0 + stdout '{}'
+- Stop:             exit 0 + stdout '{"decision": "allow"}'
 
 Pass --strict-exit for CLI smoke tests or runners that expect exit code 2 + stderr on deny.
 """
@@ -27,7 +28,8 @@ TRIM_KEEP_LINES = 1500
 
 DESTRUCTIVE_GIT_PATTERNS = [
     (re.compile(r"\bgit\s+push\b[^\n]*(?:--force(?:-with-lease)?|\s-f\b)", re.IGNORECASE),
-     "Blocked destructive command: force-pushing (`git push --force` / `-f`) is forbidden by Software Factory policy."),
+     "Blocked destructive command: force-pushing (`git push --force` / `-f`) is forbidden by Software Factory policy. "
+     "To persist a local worker branch into the main repo, use 'git -C <main_repo> fetch <worker_dir> <branch>:<branch>' instead of force-pushing."),
     (re.compile(r"\bgit\s+branch\s+-D\s+main\b"),
      "Blocked destructive command: deleting `main` branch is forbidden."),
 ]
@@ -95,18 +97,29 @@ def _current_git_branch(root: Path | None) -> str:
     return ""
 
 
-def _infer_node(branch: str) -> str:
+def _infer_node(branch: str, root: Path | None = None) -> str:
     env_node = os.environ.get("FACTORY_NODE", "").strip()
     if env_node:
         return env_node
     m = re.search(r"-w([1-3])(?:-|$)", branch)
     if m:
         return f"worker_{m.group(1)}"
-    if branch.endswith("-staging"):
-        return "staging"
+    phase = _active_phase(root)
+    if phase == "FOUNDATION":
+        return "foundation"
+    if phase == "INTEGRATION":
+        return "staging_merge"
+    if phase in {"POST_MERGE_REGRESSION", "TRUNK_CHECK"}:
+        return "trunk_check"
+    if phase == "EVALUATION":
+        return "evaluator"
+    if phase == "REWORK":
+        return "staging_merge"
     role = os.environ.get("FACTORY_ROLE", "").strip().lower()
-    if role in {"worker", "verifier", "tester", "evaluator"}:
+    if role in {"worker", "verifier", "tester", "evaluator", "foundation", "staging_merge", "trunk_check"}:
         return role
+    if branch.endswith("-staging"):
+        return "staging_merge"
     return "orchestrator"
 
 
@@ -140,7 +153,7 @@ def _emit_telemetry(
     record = {
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "event": event_name,
-        "node": _infer_node(branch),
+        "node": _infer_node(branch, root),
         "branch": branch or "unknown",
         "tool": tool_name or event_name,
         "target": target,
@@ -200,7 +213,7 @@ def _check_pre_tool_guard(
     is_worker_context = (
         role == "worker"
         or bool(WORKER_BRANCH_RE.match(branch))
-        or (phase in {"FOUNDATION", "WORKERS"} and role not in {"tester", "orchestrator"})
+        or (phase in {"FOUNDATION", "WORKERS", "REWORK"} and role not in {"tester", "orchestrator"})
     )
     is_file_or_shell_tool = tool_name in {
         "read_file", "edit_file", "write_file", "run_command", "bash", "shell",
@@ -210,7 +223,7 @@ def _check_pre_tool_guard(
         if any(HOLDOUT_PATH_RE.search(s) for s in all_strings):
             return (
                 "Blocked blind-holdout access: Workers (`FACTORY_ROLE=worker`, `factory/*-w*` branch, "
-                "or active FOUNDATION/WORKERS phase) must never read, list, or modify `.factory/holdouts/`."
+                "or active FOUNDATION/WORKERS/REWORK phase) must never read, list, or modify `.factory/holdouts/`."
             )
 
     return None
@@ -266,7 +279,7 @@ def main() -> int:
         reason = str(payload.get("terminationReason") or "STOP")
         has_err = bool(payload.get("error")) or reason == "ERROR"
         _emit_telemetry(root, "Stop", branch, "Stop", reason, "ERR" if has_err else "OK")
-        sys.stdout.write("{}\n")
+        sys.stdout.write(json.dumps({"decision": "allow"}) + "\n")
         return 0
 
     sys.stdout.write("{}\n")

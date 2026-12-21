@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,14 +44,14 @@ def default_state(project_name: str = "Project-Agnostic") -> dict[str, Any]:
                 "status": "IDLE",
                 "model": "Hydrogen (High)",
                 "branch": "factory/001-staging",
-                "summary": "Hotspots lock",
+                "summary": "Schemas, deps & core interfaces",
                 "owned_paths": [],
                 "files_changed": [],
             },
             "worker_1": {
                 "status": "IDLE",
                 "model": "Hydrogen (High)",
-                "title": "Worker 1",
+                "title": "3A. Feature Slice 1",
                 "branch": "",
                 "summary": "",
                 "owned_paths": [],
@@ -60,7 +61,7 @@ def default_state(project_name: str = "Project-Agnostic") -> dict[str, Any]:
             "worker_2": {
                 "status": "IDLE",
                 "model": "Hydrogen (High)",
-                "title": "Worker 2",
+                "title": "3B. Feature Slice 2",
                 "branch": "",
                 "summary": "",
                 "owned_paths": [],
@@ -70,12 +71,19 @@ def default_state(project_name: str = "Project-Agnostic") -> dict[str, Any]:
             "worker_3": {
                 "status": "IDLE",
                 "model": "Hydrogen (High)",
-                "title": "Worker 3",
+                "title": "3C. Feature Slice 3",
                 "branch": "",
                 "summary": "",
                 "owned_paths": [],
                 "files_changed": [],
                 "diff_stat": "",
+            },
+            "staging_merge": {
+                "status": "IDLE",
+                "model": "Git --no-ff",
+                "branch": "factory/001-staging",
+                "summary": "Combines slice branches into staging",
+                "files_changed": [],
             },
             "verifier": {
                 "status": "IDLE",
@@ -103,6 +111,7 @@ def default_state(project_name: str = "Project-Agnostic") -> dict[str, Any]:
                 "stage1_spec": None,
                 "stage2_quality": None,
                 "checks": [],
+                "non_blocking_notes": [],
             },
             "merge_gate": {
                 "status": "IDLE",
@@ -110,8 +119,177 @@ def default_state(project_name: str = "Project-Agnostic") -> dict[str, Any]:
                 "branch": "factory/001-staging",
                 "summary": "Option A: Human Merge Gate",
             },
+            "trunk_check": {
+                "status": "IDLE",
+                "model": "Hydrogen (High)",
+                "branch": "main",
+                "summary": "Post-merge smoke test & mark Done",
+                "checks": [],
+            },
         },
     }
+
+
+def _norm_path(s: str) -> str:
+    norm = s.replace("\\", "/").strip()
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm.lstrip("/")
+
+
+def _glob_matches(pattern: str, path: str) -> bool:
+    pat = _norm_path(pattern)
+    p = _norm_path(path)
+    if not pat or not p:
+        return False
+    if not any(ch in pat for ch in ("*", "?")):
+        if pat.endswith("/"):
+            return p.startswith(pat)
+        return p == pat or p.startswith(pat + "/")
+
+    parts: list[str] = ["^"]
+    i = 0
+    n = len(pat)
+    while i < n:
+        if pat.startswith("**/", i):
+            parts.append("(?:.+/)?")
+            i += 3
+        elif pat.startswith("/**", i) and i + 3 == n:
+            parts.append("/.+")
+            i += 3
+        elif pat.startswith("**", i):
+            parts.append(".*")
+            i += 2
+        elif pat[i] == "*":
+            parts.append("[^/]*")
+            i += 1
+        elif pat[i] == "?":
+            parts.append("[^/]")
+            i += 1
+        else:
+            parts.append(re.escape(pat[i]))
+            i += 1
+    parts.append("$")
+    return bool(re.match("".join(parts), p))
+
+
+def check_write_set(owned_paths: list[str], files_changed: list[str]) -> dict[str, Any]:
+    clean_owned = [pat for pat in (owned_paths or []) if isinstance(pat, str) and pat.strip()]
+    if not clean_owned or not files_changed:
+        return {"ok": True, "violations": []}
+    violations: list[str] = []
+    for f in files_changed:
+        if not isinstance(f, str) or not f.strip():
+            continue
+        if not any(_glob_matches(pat, f) for pat in clean_owned):
+            violations.append(f)
+    return {"ok": len(violations) == 0, "violations": violations}
+
+
+def normalize_state(state: dict[str, Any]) -> dict[str, Any]:
+    base_nodes = default_state(str(state.get("project") or "Project-Agnostic"))["nodes"]
+    raw_nodes = state.get("nodes") if isinstance(state.get("nodes"), dict) else {}
+    nodes: dict[str, Any] = {}
+    for key, tmpl in base_nodes.items():
+        node_val = copy.deepcopy(tmpl)
+        if isinstance(raw_nodes.get(key), dict):
+            _deep_merge(node_val, raw_nodes[key])
+        nodes[key] = node_val
+    for key, val in raw_nodes.items():
+        if key not in nodes:
+            nodes[key] = copy.deepcopy(val)
+    state["nodes"] = nodes
+
+    phase = str(state.get("phase") or "IDLE").upper()
+    staging_branch = str(state.get("staging_branch") or f"factory/{state.get('sprint_id') or '001'}-staging")
+    base_branch = str(state.get("base_branch") or "main")
+
+    staging_merge = nodes["staging_merge"]
+    if not str(staging_merge.get("branch") or "").strip() or (
+        staging_merge.get("branch") == "factory/001-staging" and staging_branch != "factory/001-staging"
+    ):
+        staging_merge["branch"] = staging_branch
+
+    verifier = nodes["verifier"]
+    tester = nodes["tester"]
+    evaluator = nodes["evaluator"]
+    merge_gate = nodes["merge_gate"]
+    trunk_check = nodes["trunk_check"]
+
+    if not str(trunk_check.get("branch") or "").strip():
+        trunk_check["branch"] = base_branch
+
+    # Auto-derive staging_merge ONLY when staging_merge.status == "IDLE"
+    if str(staging_merge.get("status") or "IDLE").upper() == "IDLE":
+        downstream_active = any(
+            str(n.get("status") or "IDLE").upper() in {"LIVE", "PASS", "FAIL", "READY"}
+            for n in (verifier, tester, evaluator, merge_gate)
+        )
+        if phase == "INTEGRATION":
+            staging_merge["status"] = "LIVE"
+            staging_merge["summary"] = "Merging slice branches (--no-ff)"
+        elif (
+            phase
+            in {
+                "VERIFY_AND_TEST",
+                "EVALUATION",
+                "REWORK",
+                "READY_FOR_MERGE",
+                "READY_FOR_HUMAN_MERGE",
+                "POST_MERGE_REGRESSION",
+                "TRUNK_CHECK",
+                "MERGED",
+                "DONE",
+                "COMPLETED",
+            }
+            or downstream_active
+        ):
+            staging_merge["status"] = "PASS"
+            cur_sm_summary = str(staging_merge.get("summary") or "").strip()
+            if not cur_sm_summary or cur_sm_summary == "Combines slice branches into staging":
+                staging_merge["summary"] = "Merged active feature slices into staging"
+
+    # Mark unused IDLE workers as SKIPPED once past WORKERS phase
+    if phase not in {"IDLE", "PLANNING", "FOUNDATION", "WORKERS"}:
+        for wk in ("worker_1", "worker_2", "worker_3"):
+            w = nodes[wk]
+            if (
+                str(w.get("status") or "IDLE").upper() == "IDLE"
+                and not str(w.get("branch") or "").strip()
+                and not (w.get("files_changed") or [])
+            ):
+                w["status"] = "SKIPPED"
+                if not str(w.get("summary") or "").strip():
+                    w["summary"] = "Not needed in this sprint"
+
+    # Auto-derive trunk_check ONLY when trunk_check.status == "IDLE"
+    if str(trunk_check.get("status") or "IDLE").upper() == "IDLE":
+        if phase in {"POST_MERGE_REGRESSION", "TRUNK_CHECK"}:
+            trunk_check["status"] = "LIVE"
+            trunk_check["summary"] = "Running post-merge regression on main"
+            if (
+                phase == "POST_MERGE_REGRESSION"
+                and str(tester.get("branch") or "") == "main"
+                and str(tester.get("status") or "").upper() == "LIVE"
+            ):
+                if tester.get("checks"):
+                    trunk_check["checks"] = copy.deepcopy(tester["checks"])
+                if tester.get("summary"):
+                    trunk_check["summary"] = str(tester["summary"])
+                tester["status"] = "PASS"
+        elif phase in {"MERGED", "DONE", "COMPLETED"}:
+            trunk_check["status"] = "PASS"
+            cur_tc_summary = str(trunk_check.get("summary") or "").strip()
+            if not cur_tc_summary or cur_tc_summary == "Post-merge smoke test & mark Done":
+                trunk_check["summary"] = "Verified on main — Sprint Done"
+
+    for node in nodes.values():
+        if isinstance(node, dict):
+            ws_res = check_write_set(node.get("owned_paths") or [], node.get("files_changed") or [])
+            node["boundary_ok"] = ws_res["ok"]
+            node["boundary_violations"] = ws_res["violations"]
+
+    return state
 
 
 def _registry_paths(data_dir: Path | None) -> list[Path]:
@@ -216,6 +394,7 @@ def update_state_file(data_dir: Path | None, workspace_path: str, patch: dict[st
 
     patch_copy = copy.deepcopy(patch)
     story_updates = patch_copy.pop("story_updates", None)
+    tech_debt_notes = patch_copy.pop("tech_debt_notes", None)
 
     state = default_state(root.name)
     if state_file.is_file():
@@ -229,27 +408,88 @@ def update_state_file(data_dir: Path | None, workspace_path: str, patch: dict[st
     _deep_merge(state, patch_copy)
     state["updated_at"] = now_iso()
 
+    if tech_debt_notes is None:
+        eval_patch = patch_copy.get("nodes", {}).get("evaluator", {}) if isinstance(patch_copy.get("nodes"), dict) else {}
+        if (
+            isinstance(eval_patch, dict)
+            and isinstance(eval_patch.get("non_blocking_notes"), list)
+            and str(state.get("phase") or "").upper() in {"MERGED", "DONE", "COMPLETED"}
+        ):
+            tech_debt_notes = eval_patch.get("non_blocking_notes")
+
     tmp = state_file.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
     tmp.replace(state_file)
 
-    if isinstance(story_updates, dict) and story_updates:
+    has_story_updates = isinstance(story_updates, dict) and bool(story_updates)
+    has_tech_debt = isinstance(tech_debt_notes, list) and any(
+        isinstance(n, str) and n.strip() for n in tech_debt_notes
+    )
+    if has_story_updates or has_tech_debt:
         backlog_file = factory_dir / "backlog.json"
+        backlog_data: dict[str, Any] = {"sprints": [], "stories": [], "updated_at": now_iso()}
         if backlog_file.is_file():
             try:
-                backlog_data = json.loads(backlog_file.read_text(encoding="utf-8"))
-                if isinstance(backlog_data, dict) and isinstance(backlog_data.get("stories"), list):
-                    for item in backlog_data["stories"]:
-                        if isinstance(item, dict) and item.get("id") in story_updates:
-                            upd = story_updates[item["id"]]
-                            if isinstance(upd, dict):
-                                _deep_merge(item, upd)
-                    backlog_data["updated_at"] = now_iso()
-                    btmp = backlog_file.with_suffix(".json.tmp")
-                    btmp.write_text(json.dumps(backlog_data, indent=2) + "\n", encoding="utf-8")
-                    btmp.replace(backlog_file)
+                loaded_backlog = json.loads(backlog_file.read_text(encoding="utf-8"))
+                if isinstance(loaded_backlog, dict):
+                    backlog_data = loaded_backlog
             except Exception:
                 pass
+        if not isinstance(backlog_data.get("sprints"), list):
+            backlog_data["sprints"] = []
+        if not isinstance(backlog_data.get("stories"), list):
+            backlog_data["stories"] = []
+
+        stories = backlog_data["stories"]
+        changed_backlog = False
+
+        if has_story_updates and isinstance(story_updates, dict):
+            for item in stories:
+                if isinstance(item, dict) and item.get("id") in story_updates:
+                    upd = story_updates[item["id"]]
+                    if isinstance(upd, dict):
+                        _deep_merge(item, upd)
+                        changed_backlog = True
+
+        if has_tech_debt and isinstance(tech_debt_notes, list):
+            existing_titles: set[str] = set()
+            existing_td_nums: list[int] = []
+            for st in stories:
+                if not isinstance(st, dict):
+                    continue
+                t = str(st.get("title") or "").strip()
+                if t:
+                    existing_titles.add(t)
+                m = re.match(r"^TD-(\d+)$", str(st.get("id") or ""))
+                if m:
+                    existing_td_nums.append(int(m.group(1)))
+            next_idx = max(existing_td_nums, default=0) + 1
+            for raw_note in tech_debt_notes:
+                if not isinstance(raw_note, str):
+                    continue
+                note = raw_note.strip()
+                if not note or note in existing_titles:
+                    continue
+                existing_titles.add(note)
+                stories.append({
+                    "id": f"TD-{next_idx:02d}",
+                    "sprint_id": "BACKLOG",
+                    "node": "",
+                    "title": note,
+                    "description": f"Auto-captured Evaluator non-blocking note from Sprint {state.get('sprint_id', '001')}.",
+                    "status": "BACKLOG",
+                    "tag": "Tech Debt",
+                    "points": 1,
+                    "acceptance_criteria": [note],
+                })
+                next_idx += 1
+                changed_backlog = True
+
+        if changed_backlog or not backlog_file.is_file():
+            backlog_data["updated_at"] = now_iso()
+            btmp = backlog_file.with_suffix(".json.tmp")
+            btmp.write_text(json.dumps(backlog_data, indent=2) + "\n", encoding="utf-8")
+            btmp.replace(backlog_file)
 
     register_workspace(data_dir, str(root))
     return state
@@ -275,6 +515,7 @@ def _derive_story_live_fields(
     tester_st = str((nodes.get("tester") or {}).get("status") or "IDLE").upper()
     evaluator_st = str((nodes.get("evaluator") or {}).get("status") or "IDLE").upper()
     merge_st = str((nodes.get("merge_gate") or {}).get("status") or "IDLE").upper()
+    trunk_st = str((nodes.get("trunk_check") or {}).get("status") or "IDLE").upper()
     retry_count = int(state.get("retry_count") or 0)
 
     item["model"] = str(node_obj.get("model") or item.get("model") or "")
@@ -296,8 +537,13 @@ def _derive_story_live_fields(
         return item
 
     # Active sprint automatic real-time state derivation
-    if phase in {"MERGED", "DONE", "COMPLETED"} or merge_st == "PASS":
+    if phase in {"MERGED", "DONE", "COMPLETED"} or trunk_st == "PASS" or (
+        phase not in {"POST_MERGE_REGRESSION", "TRUNK_CHECK"} and merge_st == "PASS" and trunk_st != "LIVE"
+    ):
         item["column"] = "DONE"
+    elif phase in {"POST_MERGE_REGRESSION", "TRUNK_CHECK"} or trunk_st == "LIVE":
+        item["column"] = "MERGE_GATE"
+        item["live_active"] = trunk_st == "LIVE"
     elif phase in {"READY_FOR_MERGE", "READY_FOR_HUMAN_MERGE"} or merge_st == "READY":
         item["column"] = "MERGE_GATE"
     elif evaluator_st == "FAIL" or verifier_st == "FAIL" or tester_st == "FAIL" or node_status == "FAIL":
@@ -361,6 +607,7 @@ def build_snapshot(
                     _deep_merge(state, loaded)
             except Exception:
                 pass
+        normalize_state(state)
 
         events_file = root / ".factory" / "events.jsonl"
         if events_file.is_file():
