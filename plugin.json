@@ -1,8 +1,8 @@
 {
   "name": "software-factory",
   "displayName": "Software Factory",
-  "version": "1.0.0",
-  "description": "Project-agnostic multi-agent Software Factory: 3-Gear Router, Foundation hotspot locking, up to 3 parallel branch-isolated Workers, read-only Verifier, blind-holdout Tester, Two-Stage Evaluator, and live n8n-style Factory Monitor.",
+  "version": "2.0.0",
+  "description": "Project-agnostic multi-agent Software Factory (v2.0): 3-Gear Router, 8-Stage self-explanatory Pipeline (Spec Plan, Shared Foundation, 3 Parallel Feature Slices, Staging Merge, Parallel Build/Security & Blind-Holdout/Visual UI Tests, 2-Stage Staff Review with Warm-Context Rework, Human Merge Gate, Main Trunk Check), and live Kanban + DAG Factory Monitor.",
   "suggestedPrompts": [
     "Initialize the Software Factory for this repository",
     "Open the Factory Monitor panel",
