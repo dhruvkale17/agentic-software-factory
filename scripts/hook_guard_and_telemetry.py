@@ -21,6 +21,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 
 MAX_EVENT_LINES = 2000
@@ -175,19 +176,142 @@ def _emit_telemetry(
         pass
 
 
-def _active_phase(root: Path | None) -> str:
+def _read_active_state(root: Path | None) -> dict[str, Any]:
     if not root:
-        return ""
+        return {}
     state_file = root / ".factory" / "state.json"
     if not state_file.is_file():
-        return ""
+        return {}
     try:
         data = json.loads(state_file.read_text(encoding="utf-8"))
         if isinstance(data, dict):
-            return str(data.get("phase") or "").strip().upper()
+            return data
     except Exception:
         pass
-    return ""
+    return {}
+
+
+def _active_phase(root: Path | None) -> str:
+    return str(_read_active_state(root).get("phase") or "").strip().upper()
+
+
+def _normalize_transcript_path(raw: Any) -> str:
+    if not isinstance(raw, str):
+        return ""
+    s = raw.strip()
+    if s.startswith("file://"):
+        try:
+            return unquote(urlparse(s).path)
+        except Exception:
+            return s
+    return s
+
+
+def _update_usage_session(
+    root: Path | None,
+    payload: dict[str, Any],
+    branch: str,
+    state_data: dict[str, Any] | None = None,
+) -> None:
+    if not root:
+        return
+    factory_dir = root / ".factory"
+    if not factory_dir.is_dir():
+        return
+    conv_id = str(payload.get("conversationId") or payload.get("conversation_id") or "").strip()
+    if not conv_id:
+        return
+
+    try:
+        state = state_data if isinstance(state_data, dict) else _read_active_state(root)
+        phase = str(state.get("phase") or "").strip().upper()
+        sprint_id = str(state.get("sprint_id") or "").strip()
+        try:
+            retry_count = max(0, int(state.get("retry_count") or 0))
+        except (TypeError, ValueError):
+            retry_count = 0
+
+        node = _infer_node(branch, root)
+        model = str(payload.get("modelName") or payload.get("model") or "").strip()
+        transcript_path = _normalize_transcript_path(
+            payload.get("transcriptPath") or payload.get("transcript_path") or ""
+        )
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        reg_file = factory_dir / "usage_sessions.json"
+        sessions: dict[str, Any] = {}
+        if reg_file.is_file():
+            try:
+                loaded = json.loads(reg_file.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    sessions = loaded
+            except Exception:
+                sessions = {}
+
+        existing = sessions.get(conv_id)
+        if isinstance(existing, dict):
+            entry = dict(existing)
+            entry["first_seen"] = str(existing.get("first_seen") or ts)
+            entry["last_seen"] = ts
+            if transcript_path:
+                entry["transcript_path"] = transcript_path
+            elif not isinstance(entry.get("transcript_path"), str):
+                entry["transcript_path"] = ""
+            if model:
+                entry["model"] = model
+            elif not isinstance(entry.get("model"), str):
+                entry["model"] = ""
+            # Preserve session-start sprint/phase/retry_count for accurate attempt attribution
+            if not str(entry.get("sprint_id") or "").strip() and sprint_id:
+                entry["sprint_id"] = sprint_id
+            elif "sprint_id" not in entry:
+                entry["sprint_id"] = sprint_id
+            if not str(entry.get("phase") or "").strip() and phase:
+                entry["phase"] = phase
+            elif "phase" not in entry:
+                entry["phase"] = phase
+            if "retry_count" not in entry:
+                entry["retry_count"] = retry_count
+            else:
+                try:
+                    entry["retry_count"] = max(0, int(entry.get("retry_count") or 0))
+                except (TypeError, ValueError):
+                    entry["retry_count"] = retry_count
+            existing_node = str(entry.get("node") or "").strip()
+            if (not existing_node or existing_node == "orchestrator") and node:
+                entry["node"] = node
+            elif not existing_node:
+                entry["node"] = node
+            existing_branch = str(entry.get("branch") or "").strip()
+            if not existing_branch and branch:
+                entry["branch"] = branch
+            elif "branch" not in entry:
+                entry["branch"] = branch
+        else:
+            entry = {
+                "transcript_path": transcript_path,
+                "model": model,
+                "sprint_id": sprint_id,
+                "phase": phase,
+                "retry_count": retry_count,
+                "node": node,
+                "branch": branch,
+                "first_seen": ts,
+                "last_seen": ts,
+            }
+
+        sessions[conv_id] = entry
+        tmp_file = factory_dir / f"usage_sessions.json.{os.getpid()}.tmp"
+        try:
+            tmp_file.write_text(json.dumps(sessions, indent=2) + "\n", encoding="utf-8")
+            tmp_file.replace(reg_file)
+        except OSError:
+            try:
+                tmp_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+    except Exception:
+        pass
 
 
 def _check_pre_tool_guard(
@@ -256,6 +380,7 @@ def main() -> int:
     root = _find_workspace_root(payload)
     branch = _current_git_branch(root)
     target = _extract_target(tool_name, tool_args)
+    _update_usage_session(root, payload, branch)
 
     if event_name == "PreToolUse":
         deny_reason = _check_pre_tool_guard(tool_name, tool_args, branch, root)
