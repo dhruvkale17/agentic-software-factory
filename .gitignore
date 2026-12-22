@@ -3,4 +3,7 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 .factory/
+# Runtime telemetry, never commit
+.factory/usage_sessions.json
+.factory/token_ledger.json
 .env

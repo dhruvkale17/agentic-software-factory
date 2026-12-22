@@ -72,6 +72,10 @@ def make_handler(default_workspace: str | None, data_dir: Path | None):
                                 "b": snap["branch_diff"].get("branch"),
                                 "bu": snap.get("backlog", {}).get("updated_at"),
                                 "bc": [s.get("column") for s in snap.get("backlog", {}).get("stories", [])],
+                                "ua": bool((snap.get("usage") or {}).get("available")),
+                                "uf": ((snap.get("usage") or {}).get("totals") or {}).get("fresh_burn", 0),
+                                "ut": ((snap.get("usage") or {}).get("totals") or {}).get("total_context", 0),
+                                "un": ((snap.get("usage") or {}).get("totals") or {}).get("turns", 0),
                             },
                             sort_keys=True,
                         )

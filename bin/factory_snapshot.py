@@ -7,12 +7,81 @@ import json
 import os
 import re
 import subprocess
+import time
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 
 MAX_DIFF_CHARS = 16000
+RUNNING_RECENCY_SECONDS = 120.0
+DEFAULT_MODEL_WINDOW = 1_000_000
+MAX_TRANSCRIPT_CACHE_ENTRIES = 256
+
+DAG_NODES_META: list[tuple[str, str, str]] = [
+    ("orchestrator", "1. Spec & Slice Plan", "Stage 1"),
+    ("foundation", "2. Shared Foundation", "Stage 2"),
+    ("worker_1", "3A. Feature Slice 1", "Stage 3"),
+    ("worker_2", "3B. Feature Slice 2", "Stage 3"),
+    ("worker_3", "3C. Feature Slice 3", "Stage 3"),
+    ("staging_merge", "4. Staging Merge", "Stage 4"),
+    ("verifier", "5A. Build, Lint & Security", "Stage 5"),
+    ("tester", "5B. Unit, Holdout & UI Tests", "Stage 5"),
+    ("evaluator", "6. Spec & Code Review", "Stage 6"),
+    ("merge_gate", "7. Human Merge Gate", "Stage 7"),
+    ("trunk_check", "8. Main Trunk Check", "Stage 8"),
+]
+_DAG_NODE_LABELS = {nid: lbl for nid, lbl, _ in DAG_NODES_META}
+_DAG_NODE_STAGES = {nid: stg for nid, _, stg in DAG_NODES_META}
+_DAG_NODE_INDEX = {nid: idx for idx, (nid, _, _) in enumerate(DAG_NODES_META)}
+_SHARED_STORY_NODES = {
+    "orchestrator",
+    "verifier",
+    "tester",
+    "evaluator",
+    "trunk_check",
+    "staging_merge",
+    "merge_gate",
+}
+_ACTIVITY_ORDER = ("Dev", "Test", "Verify", "Review", "Orchestration")
+_DONE_PHASES = {"DONE", "MERGED", "COMPLETED"}
+_NODE_DEFAULT_PHASE = {
+    "orchestrator": "PLANNING",
+    "foundation": "FOUNDATION",
+    "worker_1": "WORKERS",
+    "worker_2": "WORKERS",
+    "worker_3": "WORKERS",
+    "staging_merge": "INTEGRATION",
+    "verifier": "VERIFY_AND_TEST",
+    "tester": "VERIFY_AND_TEST",
+    "evaluator": "EVALUATION",
+    "merge_gate": "READY_FOR_MERGE",
+    "trunk_check": "TRUNK_CHECK",
+}
+_MODEL_DISPLAY_MAP = {
+    "gemini-4-carbon-high": "Carbon (High)",
+    "gemini-4-carbon-medium": "Carbon (Medium)",
+    "gemini-4-hydrogen-high": "Hydrogen (High)",
+    "gemini-4-hydrogen-medium": "Hydrogen (Medium)",
+}
+_STATIC_MODEL_WINDOWS: dict[str, int] = {
+    "Carbon (High)": 1_000_000,
+    "Carbon (Medium)": 1_000_000,
+    "Hydrogen (High)": 1_000_000,
+    "Hydrogen (Medium)": 1_000_000,
+}
+
+_CONV_ID_RE = re.compile(r'"conversationId"\s*:\s*"([^"]+)"')
+_LOG_URI_RE = re.compile(r'"logAbsoluteUri"\s*:\s*"([^"]+)"')
+_SYS_SENDER_RE = re.compile(r"\bsender=([^\s>]+)", re.IGNORECASE)
+_SYS_ERR_ID_RE = re.compile(
+    r'with id\s+"([^"]+)".*?(?:encountered an error|RESOURCE_EXHAUSTED|failed to start|\bERROR\b|\bcode 429\b)',
+    re.IGNORECASE | re.DOTALL,
+)
+_BRAIN_CONVERSATION_ID_RE = re.compile(r"[/\\]([0-9a-fA-F]{8}-[0-9a-fA-F-]{27,})[/\\]\.system_generated[/\\]logs[/\\]")
+_TRANSCRIPT_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
 
 
 def now_iso() -> str:
@@ -405,8 +474,10 @@ def update_state_file(data_dir: Path | None, workspace_path: str, patch: dict[st
         except Exception:
             pass
 
+    prev_phase = str(state.get("phase") or "").upper()
     _deep_merge(state, patch_copy)
     state["updated_at"] = now_iso()
+    new_phase = str(state.get("phase") or "").upper()
 
     if tech_debt_notes is None:
         eval_patch = patch_copy.get("nodes", {}).get("evaluator", {}) if isinstance(patch_copy.get("nodes"), dict) else {}
@@ -491,6 +562,23 @@ def update_state_file(data_dir: Path | None, workspace_path: str, patch: dict[st
             btmp.write_text(json.dumps(backlog_data, indent=2) + "\n", encoding="utf-8")
             btmp.replace(backlog_file)
 
+    if new_phase in _DONE_PHASES and prev_phase != new_phase:
+        try:
+            ledger_backlog: dict[str, Any] = {"sprints": [], "stories": []}
+            backlog_file = factory_dir / "backlog.json"
+            if backlog_file.is_file():
+                try:
+                    loaded_bl = json.loads(backlog_file.read_text(encoding="utf-8"))
+                    if isinstance(loaded_bl, dict):
+                        ledger_backlog = loaded_bl
+                except Exception:
+                    pass
+            usage_for_ledger = build_usage(root, state, ledger_backlog)
+            if usage_for_ledger.get("available"):
+                write_token_ledger(root, usage_for_ledger)
+        except Exception:
+            pass
+
     register_workspace(data_dir, str(root))
     return state
 
@@ -572,6 +660,1127 @@ def _derive_story_live_fields(
         item["column"] = "SPRINT_READY"
 
     return item
+
+
+def _safe_int(val: Any) -> int:
+    try:
+        return max(0, int(val or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _cache_hit_pct(fresh_input: int, cache_read: int) -> float:
+    denom = fresh_input + cache_read
+    if denom <= 0:
+        return 0.0
+    return round(100.0 * cache_read / denom, 1)
+
+
+def _metrics_dict(fresh_input: int, cache_read: int, output: int, turns: int) -> dict[str, Any]:
+    fi = _safe_int(fresh_input)
+    cr = _safe_int(cache_read)
+    out = _safe_int(output)
+    return {
+        "fresh_input": fi,
+        "cache_read": cr,
+        "output": out,
+        "fresh_burn": fi + out,
+        "total_context": fi + cr + out,
+        "turns": _safe_int(turns),
+        "cache_hit_pct": _cache_hit_pct(fi, cr),
+    }
+
+
+def _display_model(model_raw: str) -> str:
+    raw = (model_raw or "").strip()
+    if not raw:
+        return "Unknown"
+    low = raw.lower()
+    if low in _MODEL_DISPLAY_MAP:
+        return _MODEL_DISPLAY_MAP[low]
+    stripped = low[len("gemini-4-"):] if low.startswith("gemini-4-") else low
+    return stripped.replace("-", " ").title()
+
+
+def _unquote_arg(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, str):
+        s = val.strip()
+        if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+            try:
+                parsed = json.loads(s)
+                if isinstance(parsed, str):
+                    return parsed.strip()
+            except Exception:
+                return s[1:-1].strip()
+        return s
+    return str(val).strip()
+
+
+def _uri_to_path(uri_or_path: str) -> str:
+    s = (uri_or_path or "").strip()
+    if s.startswith("file://"):
+        try:
+            return unquote(urlparse(s).path)
+        except Exception:
+            return s
+    return s
+
+
+def _parse_iso_ts(ts: str) -> datetime | None:
+    s = (ts or "").strip()
+    if not s:
+        return None
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except ValueError:
+        return None
+
+
+def _node_to_activity(node: str) -> str:
+    n = (node or "").strip().lower()
+    if n in {"foundation", "worker_1", "worker_2", "worker_3", "rework", "staging_merge"}:
+        return "Dev"
+    if n in {"tester", "trunk_check"}:
+        return "Test"
+    if n == "verifier":
+        return "Verify"
+    if n == "evaluator":
+        return "Review"
+    if n in {"orchestrator", "merge_gate"}:
+        return "Orchestration"
+    return "Dev"
+
+
+def _infer_child_node(
+    type_name: str,
+    role: str,
+    branch: str = "",
+    registry_node: str = "",
+    parent_node: str = "orchestrator",
+) -> str:
+    m_branch = re.search(r"-w([1-3])(?:-|$)", branch or "")
+    if m_branch:
+        return f"worker_{m_branch.group(1)}"
+
+    tn = (type_name or "").strip().lower()
+    rl = (role or "").strip().lower()
+
+    if tn == "factory-verifier":
+        return "verifier"
+    if tn == "factory-evaluator":
+        return "evaluator"
+    if tn == "factory-tester":
+        if any(k in rl for k in ("trunk", "post-merge", "post merge", "stage 8")):
+            return "trunk_check"
+        return "tester"
+
+    if any(k in rl for k in ("foundation", "phase 0", "stage 2")):
+        return "foundation"
+    if re.search(r"\b(?:worker[ _-]?1|w1|3a|slice[ _-]?1)\b", rl):
+        return "worker_1"
+    if re.search(r"\b(?:worker[ _-]?2|w2|3b|slice[ _-]?2)\b", rl):
+        return "worker_2"
+    if re.search(r"\b(?:worker[ _-]?3|w3|3c|slice[ _-]?3)\b", rl):
+        return "worker_3"
+    if any(k in rl for k in ("verifier", "5a")):
+        return "verifier"
+    if any(k in rl for k in ("trunk", "post-merge", "post merge", "stage 8")):
+        return "trunk_check"
+    if any(k in rl for k in ("tester", "5b", "holdout")):
+        return "tester"
+    if any(k in rl for k in ("rework", "polish", "staging")):
+        return "staging_merge"
+    if any(k in rl for k in ("evaluator", "stage 6")):
+        return "evaluator"
+
+    rn = (registry_node or "").strip().lower()
+    if rn in _DAG_NODE_LABELS and rn != "orchestrator":
+        return rn
+    if parent_node in _DAG_NODE_LABELS and parent_node != "orchestrator":
+        return parent_node
+    return "worker_1"
+
+
+def _step_has_error_marker(step: dict[str, Any]) -> bool:
+    status = str(step.get("status") or "").strip().upper()
+    step_type = str(step.get("type") or "").strip().upper()
+    if status in {"ERROR", "FAILED", "RESOURCE_EXHAUSTED"}:
+        return True
+    if step_type in {"ERROR", "FAILED", "FAILURE"}:
+        return True
+    if step.get("error"):
+        return True
+    content = str(step.get("content") or "")
+    if step_type != "PLANNER_RESPONSE":
+        if "RESOURCE_EXHAUSTED" in content or "encountered an error" in content:
+            return True
+    elif status and status != "DONE" and "RESOURCE_EXHAUSTED" in content:
+        return True
+    return False
+
+
+def _extract_child_ref_from_step(step: dict[str, Any]) -> tuple[str, str]:
+    cid = str(step.get("conversationId") or "").strip()
+    log_uri = str(step.get("logAbsoluteUri") or "").strip()
+    if not cid or not log_uri:
+        content = str(step.get("content") or "")
+        if not cid:
+            m_cid = _CONV_ID_RE.search(content)
+            if m_cid:
+                cid = m_cid.group(1).strip()
+        if not log_uri:
+            m_uri = _LOG_URI_RE.search(content)
+            if m_uri:
+                log_uri = m_uri.group(1).strip()
+    return cid, _uri_to_path(log_uri) if log_uri else ""
+
+
+def _sibling_transcript_path(parent_path: Path, child_id: str) -> str:
+    if not child_id:
+        return ""
+    try:
+        # Match <brain>/<parent_cid>/.system_generated/logs/transcript.jsonl
+        logs_dir = parent_path.parent
+        sys_gen_dir = logs_dir.parent
+        parent_cid_dir = sys_gen_dir.parent
+        brain_dir = parent_cid_dir.parent
+        if logs_dir.name == "logs" and sys_gen_dir.name == ".system_generated":
+            cand = brain_dir / child_id / ".system_generated" / "logs" / "transcript.jsonl"
+            if cand.is_file():
+                return str(cand.resolve())
+    except Exception:
+        pass
+    return ""
+
+
+def _empty_parsed_transcript(path_str: str) -> dict[str, Any]:
+    return {
+        "path": path_str,
+        "turns": [],
+        "turn_count": 0,
+        "fresh_input": 0,
+        "cache_read": 0,
+        "output": 0,
+        "fresh_burn": 0,
+        "total_context": 0,
+        "cache_hit_pct": 0.0,
+        "model_raw": "",
+        "started_at": "",
+        "ended_at": "",
+        "duration_s": 0,
+        "mtime": 0.0,
+        "last_step_is_error": False,
+        "has_final_response": False,
+        "spawn_calls": [],
+        "resumed_ids": [],
+        "failed_ids": [],
+        "has_invoke_subagent": False,
+    }
+
+
+def parse_transcript(path: str | Path) -> dict[str, Any]:
+    """Parse an Antigravity transcript.jsonl file, cached by (path, mtime_ns, size)."""
+    if not path:
+        return _empty_parsed_transcript("")
+    try:
+        resolved = Path(_uri_to_path(str(path))).expanduser().resolve()
+        st = resolved.stat()
+    except OSError:
+        return _empty_parsed_transcript(str(path))
+    if not resolved.is_file():
+        return _empty_parsed_transcript(str(resolved))
+
+    cache_key = (str(resolved), st.st_mtime_ns, st.st_size)
+    cached = _TRANSCRIPT_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    steps: list[dict[str, Any]] = []
+    try:
+        raw_text = resolved.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return _empty_parsed_transcript(str(resolved))
+
+    for line in raw_text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(obj, dict):
+            steps.append(obj)
+
+    turns: list[dict[str, Any]] = []
+    model_counts: Counter[str] = Counter()
+    sum_in = 0
+    sum_cache = 0
+    sum_out = 0
+    prev_total_in: int | None = None
+    first_ts = ""
+    last_ts = ""
+    spawn_calls: list[dict[str, str]] = []
+    resumed_ids: set[str] = set()
+    failed_ids: set[str] = set()
+    has_invoke_subagent = False
+
+    n_steps = len(steps)
+    for idx, step in enumerate(steps):
+        ts = str(step.get("created_at") or "").strip()
+        if ts:
+            if not first_ts or ts < first_ts:
+                first_ts = ts
+            if not last_ts or ts > last_ts:
+                last_ts = ts
+
+        step_type = str(step.get("type") or "").strip().upper()
+        if step_type == "SYSTEM_MESSAGE":
+            content = str(step.get("content") or "")
+            m_sender = _SYS_SENDER_RE.search(content)
+            sender_val = m_sender.group(1).strip().lower() if m_sender else ""
+            # Only attribute errors from system notices, never from child summary prose
+            if not sender_val or sender_val == "system":
+                for m_err in _SYS_ERR_ID_RE.finditer(content):
+                    failed_ids.add(m_err.group(1).strip())
+                if "RESOURCE_EXHAUSTED" in content or "encountered an error" in content:
+                    for m_cid in _CONV_ID_RE.finditer(content):
+                        failed_ids.add(m_cid.group(1).strip())
+            continue
+
+        if step_type != "PLANNER_RESPONSE":
+            continue
+
+        fi = _safe_int(step.get("input_tokens"))
+        cr = _safe_int(step.get("cache_read_tokens"))
+        out = _safe_int(step.get("output_tokens"))
+        cur_total_in = fi + cr
+        delta_in = fi if prev_total_in is None else (cur_total_in - prev_total_in)
+        prev_total_in = cur_total_in
+
+        model_raw = str(step.get("model") or "").strip()
+        if model_raw:
+            model_counts[model_raw] += 1
+
+        raw_tcs = step.get("tool_calls")
+        tool_calls = raw_tcs if isinstance(raw_tcs, list) else []
+        tool_names: list[str] = []
+        invoke_entries: list[tuple[int, dict[str, Any]]] = []
+
+        for tc_idx, tc in enumerate(tool_calls):
+            if not isinstance(tc, dict):
+                continue
+            t_name = str(tc.get("name") or "").strip()
+            if not t_name:
+                continue
+            tool_names.append(t_name)
+            tc_args = tc.get("args") if isinstance(tc.get("args"), dict) else {}
+            if t_name == "invoke_subagent":
+                has_invoke_subagent = True
+                invoke_entries.append((tc_idx, tc_args))
+            elif t_name == "send_message":
+                recipient = _unquote_arg(tc_args.get("Recipient") or tc_args.get("recipient"))
+                if recipient:
+                    resumed_ids.add(recipient)
+
+        if invoke_entries:
+            resp_steps: list[dict[str, Any]] = []
+            j = idx + 1
+            while j < n_steps:
+                nxt = steps[j]
+                nxt_type = str(nxt.get("type") or "").strip().upper()
+                if nxt_type == "PLANNER_RESPONSE":
+                    break
+                if nxt_type not in {"USER_INPUT", "SYSTEM_MESSAGE"}:
+                    resp_steps.append(nxt)
+                j += 1
+
+            refs_by_resp = [_extract_child_ref_from_step(rs) for rs in resp_steps]
+            non_empty_refs = [r for r in refs_by_resp if r[0]]
+            for tc_idx, tc_args in invoke_entries:
+                cid = ""
+                cpath = ""
+                if tc_idx < len(refs_by_resp) and refs_by_resp[tc_idx][0]:
+                    cid, cpath = refs_by_resp[tc_idx]
+                elif len(invoke_entries) == 1 and len(non_empty_refs) == 1:
+                    cid, cpath = non_empty_refs[0]
+                if cid and not cpath:
+                    cpath = _sibling_transcript_path(resolved, cid)
+                spawn_calls.append({
+                    "conversation_id": cid,
+                    "transcript_path": cpath,
+                    "role": _unquote_arg(tc_args.get("Role") or tc_args.get("role")),
+                    "type_name": _unquote_arg(tc_args.get("TypeName") or tc_args.get("type_name")),
+                    "model_arg": _unquote_arg(tc_args.get("Model") or tc_args.get("model")),
+                })
+
+        sum_in += fi
+        sum_cache += cr
+        sum_out += out
+        turns.append({
+            "turn": len(turns) + 1,
+            "ts": ts,
+            "fresh_input": fi,
+            "cache_read": cr,
+            "output": out,
+            "delta_input": delta_in,
+            "tools": tool_names,
+            "model_raw": model_raw,
+        })
+
+    primary_model = model_counts.most_common(1)[0][0] if model_counts else ""
+    dt_start = _parse_iso_ts(first_ts)
+    dt_end = _parse_iso_ts(last_ts)
+    duration_s = max(0, int((dt_end - dt_start).total_seconds())) if (dt_start and dt_end) else 0
+
+    last_step_is_error = False
+    has_final_response = False
+    if steps:
+        last_step = steps[-1]
+        last_step_is_error = _step_has_error_marker(last_step)
+        last_type = str(last_step.get("type") or "").strip().upper()
+        last_status = str(last_step.get("status") or "").strip().upper()
+        last_tcs = last_step.get("tool_calls") if isinstance(last_step.get("tool_calls"), list) else []
+        if last_type == "PLANNER_RESPONSE" and not last_tcs and last_status in {"", "DONE"} and not last_step_is_error:
+            has_final_response = True
+
+    result = {
+        "path": str(resolved),
+        "turns": turns,
+        "turn_count": len(turns),
+        "fresh_input": sum_in,
+        "cache_read": sum_cache,
+        "output": sum_out,
+        "fresh_burn": sum_in + sum_out,
+        "total_context": sum_in + sum_cache + sum_out,
+        "cache_hit_pct": _cache_hit_pct(sum_in, sum_cache),
+        "model_raw": primary_model,
+        "started_at": first_ts,
+        "ended_at": last_ts,
+        "duration_s": duration_s,
+        "mtime": st.st_mtime,
+        "last_step_is_error": last_step_is_error,
+        "has_final_response": has_final_response,
+        "spawn_calls": spawn_calls,
+        "resumed_ids": sorted(resumed_ids),
+        "failed_ids": sorted(failed_ids),
+        "has_invoke_subagent": has_invoke_subagent,
+    }
+    if len(_TRANSCRIPT_CACHE) >= MAX_TRANSCRIPT_CACHE_ENTRIES:
+        _TRANSCRIPT_CACHE.clear()
+    _TRANSCRIPT_CACHE[cache_key] = result
+    return result
+
+
+def resolve_children(
+    parent_transcript: str | Path,
+    *,
+    _visited_paths: set[str] | None = None,
+    _visited_ids: set[str] | None = None,
+    _registry: dict[str, dict[str, Any]] | None = None,
+    _parent_id: str = "",
+    _parent_node: str = "orchestrator",
+    _depth: int = 1,
+    _max_depth: int = 8,
+) -> list[dict[str, Any]]:
+    """Recursively discover child subagent transcripts from invoke_subagent calls (cycle-safe)."""
+    if _depth > _max_depth or not parent_transcript:
+        return []
+    try:
+        resolved_parent = str(Path(_uri_to_path(str(parent_transcript))).expanduser().resolve())
+    except OSError:
+        resolved_parent = str(parent_transcript)
+
+    visited_paths = _visited_paths if _visited_paths is not None else set()
+    visited_ids = _visited_ids if _visited_ids is not None else set()
+    if resolved_parent in visited_paths:
+        return []
+    visited_paths.add(resolved_parent)
+
+    parent_id = _parent_id
+    if not parent_id:
+        m_pid = _BRAIN_CONVERSATION_ID_RE.search(resolved_parent)
+        if m_pid:
+            parent_id = m_pid.group(1)
+    if parent_id:
+        visited_ids.add(parent_id)
+
+    parsed = parse_transcript(resolved_parent)
+    resumed_set = set(parsed.get("resumed_ids") or [])
+    failed_set = set(parsed.get("failed_ids") or [])
+    registry = _registry or {}
+
+    children: list[dict[str, Any]] = []
+    for call in parsed.get("spawn_calls") or []:
+        cid = str(call.get("conversation_id") or "").strip()
+        if not cid or cid in visited_ids:
+            continue
+        reg_entry = registry.get(cid) if isinstance(registry.get(cid), dict) else {}
+        cpath = str(call.get("transcript_path") or reg_entry.get("transcript_path") or "").strip()
+        if cpath:
+            try:
+                cpath_resolved = str(Path(_uri_to_path(cpath)).expanduser().resolve())
+            except OSError:
+                cpath_resolved = cpath
+        else:
+            cpath_resolved = ""
+
+        if cpath_resolved and cpath_resolved in visited_paths:
+            continue
+        visited_ids.add(cid)
+
+        role = str(call.get("role") or "").strip()
+        type_name = str(call.get("type_name") or "").strip()
+        node = _infer_child_node(
+            type_name=type_name,
+            role=role,
+            branch=str(reg_entry.get("branch") or ""),
+            registry_node=str(reg_entry.get("node") or ""),
+            parent_node=_parent_node,
+        )
+        children.append({
+            "session_id": cid,
+            "parent_id": parent_id,
+            "role": role,
+            "type_name": type_name,
+            "model_arg": str(call.get("model_arg") or "").strip(),
+            "transcript_path": cpath_resolved,
+            "node": node,
+            "depth": _depth,
+            "resumed": cid in resumed_set,
+            "failed_in_parent": cid in failed_set,
+        })
+        if cpath_resolved and Path(cpath_resolved).is_file():
+            children.extend(
+                resolve_children(
+                    cpath_resolved,
+                    _visited_paths=visited_paths,
+                    _visited_ids=visited_ids,
+                    _registry=registry,
+                    _parent_id=cid,
+                    _parent_node=node,
+                    _depth=_depth + 1,
+                    _max_depth=_max_depth,
+                )
+            )
+    return children
+
+
+def _read_token_ledger(root: Path) -> list[dict[str, Any]]:
+    ledger_file = root / ".factory" / "token_ledger.json"
+    if not ledger_file.is_file():
+        return []
+    try:
+        raw = json.loads(ledger_file.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    entries = raw.get("sprints") if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+    if not isinstance(entries, list):
+        return []
+    clean: list[dict[str, Any]] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        sid = str(item.get("sprint_id") or "").strip()
+        if not sid:
+            continue
+        clean.append({
+            "sprint_id": sid,
+            "title": str(item.get("title") or f"Sprint {sid}"),
+            "dev": _safe_int(item.get("dev")),
+            "test": _safe_int(item.get("test")),
+            "verify": _safe_int(item.get("verify")),
+            "review": _safe_int(item.get("review")),
+            "orchestration": _safe_int(item.get("orchestration")),
+            "fresh_burn": _safe_int(item.get("fresh_burn")),
+            "total_context": _safe_int(item.get("total_context")),
+            "story_points": _safe_int(item.get("story_points")),
+            "tokens_per_point": _safe_int(item.get("tokens_per_point")),
+            "rework_tokens": _safe_int(item.get("rework_tokens")),
+        })
+    return clean
+
+
+def write_token_ledger(root: Path, usage: dict[str, Any]) -> None:
+    """Persist sanitized sprint-level token counts (zero paths) to .factory/token_ledger.json."""
+    if not root or not isinstance(usage, dict) or not usage.get("available"):
+        return
+    factory_dir = root / ".factory"
+    if not factory_dir.is_dir():
+        return
+
+    sprint_id = str(usage.get("sprint_id") or "").strip()
+    if not sprint_id:
+        return
+    totals = usage.get("totals") if isinstance(usage.get("totals"), dict) else {}
+    by_activity = usage.get("by_activity") if isinstance(usage.get("by_activity"), list) else []
+    act_map = {str(a.get("activity") or ""): _safe_int(a.get("fresh_burn")) for a in by_activity if isinstance(a, dict)}
+
+    title = f"Sprint {sprint_id}"
+    for sp in usage.get("by_sprint") or []:
+        if isinstance(sp, dict) and str(sp.get("sprint_id") or "") == sprint_id and sp.get("title"):
+            title = str(sp["title"])
+            break
+
+    ledger_entry = {
+        "sprint_id": sprint_id,
+        "title": title,
+        "dev": act_map.get("Dev", 0),
+        "test": act_map.get("Test", 0),
+        "verify": act_map.get("Verify", 0),
+        "review": act_map.get("Review", 0),
+        "orchestration": act_map.get("Orchestration", 0),
+        "fresh_burn": _safe_int(totals.get("fresh_burn")),
+        "total_context": _safe_int(totals.get("total_context")),
+        "story_points": _safe_int(totals.get("story_points")),
+        "tokens_per_point": _safe_int(totals.get("tokens_per_point")),
+        "rework_tokens": _safe_int(totals.get("rework_tokens")),
+        "recorded_at": now_iso(),
+    }
+
+    ledger_file = factory_dir / "token_ledger.json"
+    existing_entries: list[dict[str, Any]] = []
+    if ledger_file.is_file():
+        try:
+            raw = json.loads(ledger_file.read_text(encoding="utf-8"))
+            raw_list = raw.get("sprints") if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+            if isinstance(raw_list, list):
+                existing_entries = [
+                    it for it in raw_list if isinstance(it, dict) and str(it.get("sprint_id") or "") != sprint_id
+                ]
+        except Exception:
+            existing_entries = []
+
+    sanitized_existing: list[dict[str, Any]] = []
+    for it in existing_entries:
+        sid = str(it.get("sprint_id") or "").strip()
+        if not sid:
+            continue
+        sanitized_existing.append({
+            "sprint_id": sid,
+            "title": str(it.get("title") or f"Sprint {sid}"),
+            "dev": _safe_int(it.get("dev")),
+            "test": _safe_int(it.get("test")),
+            "verify": _safe_int(it.get("verify")),
+            "review": _safe_int(it.get("review")),
+            "orchestration": _safe_int(it.get("orchestration")),
+            "fresh_burn": _safe_int(it.get("fresh_burn")),
+            "total_context": _safe_int(it.get("total_context")),
+            "story_points": _safe_int(it.get("story_points")),
+            "tokens_per_point": _safe_int(it.get("tokens_per_point")),
+            "rework_tokens": _safe_int(it.get("rework_tokens")),
+            "recorded_at": str(it.get("recorded_at") or ""),
+        })
+
+    sanitized_existing.append(ledger_entry)
+    sanitized_existing.sort(key=lambda r: r["sprint_id"])
+    payload = {"sprints": sanitized_existing}
+    tmp = factory_dir / f"token_ledger.json.{os.getpid()}.tmp"
+    try:
+        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(ledger_file)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _allocate_integer_pro_rata(pool: int, weights: list[int]) -> list[int]:
+    if not weights:
+        return []
+    total_w = sum(weights)
+    if total_w <= 0:
+        eff_weights = [1] * len(weights)
+        total_w = len(weights)
+    else:
+        eff_weights = weights
+    shares = [(pool * w) // total_w for w in eff_weights]
+    rem = pool - sum(shares)
+    if rem:
+        largest_idx = max(range(len(eff_weights)), key=lambda i: (eff_weights[i], -i))
+        shares[largest_idx] += rem
+    return shares
+
+
+def _count_gate_defects(node_obj: Any) -> int:
+    if not isinstance(node_obj, dict):
+        return 0
+    count = 0
+    checks = node_obj.get("checks")
+    if isinstance(checks, list):
+        for ch in checks:
+            if isinstance(ch, str):
+                up = ch.upper()
+                if any(tok in up for tok in ("FAIL", "ERROR", "BLOCK", "VIOLAT")):
+                    count += 1
+            elif isinstance(ch, dict):
+                st = str(ch.get("status") or ch.get("result") or "").upper()
+                if ch.get("ok") is False or st in {"FAIL", "FAILED", "ERROR"}:
+                    count += 1
+    blocking = node_obj.get("blocking_issues")
+    if isinstance(blocking, list):
+        count += len(blocking)
+    if count == 0 and str(node_obj.get("status") or "").upper() == "FAIL":
+        count = 1
+    return count
+
+
+def build_usage(
+    root: Path | None,
+    state: dict[str, Any] | None = None,
+    backlog: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Aggregate exact token usage from Antigravity transcript.jsonl files referenced by usage_sessions.json."""
+    if not root or not root.is_dir():
+        return {"available": False}
+    reg_file = root / ".factory" / "usage_sessions.json"
+    if not reg_file.is_file():
+        return {"available": False}
+    try:
+        raw_reg = json.loads(reg_file.read_text(encoding="utf-8"))
+    except Exception:
+        return {"available": False}
+    if not isinstance(raw_reg, dict) or not raw_reg:
+        return {"available": False}
+
+    registry: dict[str, dict[str, Any]] = {
+        str(k).strip(): v for k, v in raw_reg.items() if str(k).strip() and isinstance(v, dict)
+    }
+    if not registry:
+        return {"available": False}
+
+    state_dict = state if isinstance(state, dict) else {}
+    backlog_dict = backlog if isinstance(backlog, dict) else {}
+    active_sprint = str(state_dict.get("sprint_id") or "001").strip() or "001"
+
+    # Filter registry candidates for the active sprint (or untagged sessions)
+    reg_candidates: dict[str, dict[str, Any]] = {}
+    for cid, entry in registry.items():
+        ent_sprint = str(entry.get("sprint_id") or "").strip()
+        if ent_sprint in {"", active_sprint}:
+            reg_candidates[cid] = entry
+    if not reg_candidates:
+        return {"available": False}
+
+    # Parse available registry transcripts
+    reg_parsed: dict[str, dict[str, Any]] = {}
+    known_child_ids: set[str] = set()
+    for cid, entry in reg_candidates.items():
+        tpath = str(entry.get("transcript_path") or "").strip()
+        if not tpath:
+            continue
+        p_path = Path(_uri_to_path(tpath)).expanduser()
+        if not p_path.is_file():
+            continue
+        parsed = parse_transcript(p_path)
+        reg_parsed[cid] = parsed
+        for call in parsed.get("spawn_calls") or []:
+            child_cid = str(call.get("conversation_id") or "").strip()
+            if child_cid:
+                known_child_ids.add(child_cid)
+
+    if not reg_parsed:
+        return {"available": False}
+
+    # Identify Orchestrator: root session with invoke_subagent calls (most spawns, tie-break earliest first_seen),
+    # else earliest-seen root session.
+    def _sort_key_orch(cid: str) -> tuple[int, int, int, str, str]:
+        p = reg_parsed[cid]
+        ent = reg_candidates[cid]
+        is_root = 0 if cid not in known_child_ids else 1
+        has_spawns = 0 if p.get("has_invoke_subagent") else 1
+        neg_spawns = -len(p.get("spawn_calls") or [])
+        first_seen = str(ent.get("first_seen") or p.get("started_at") or "9999")
+        return (is_root, has_spawns, neg_spawns, first_seen, cid)
+
+    orch_id = sorted(reg_parsed.keys(), key=_sort_key_orch)[0]
+
+    # Discover all descendants recursively from Orchestrator first, then any other root sessions in registry
+    child_meta_by_id: dict[str, dict[str, Any]] = {}
+    root_order = [orch_id] + [cid for cid in sorted(reg_parsed.keys()) if cid != orch_id and cid not in known_child_ids]
+    for r_cid in root_order:
+        r_parsed = reg_parsed[r_cid]
+        descendants = resolve_children(
+            r_parsed["path"],
+            _registry=registry,
+            _parent_id=r_cid,
+            _parent_node="orchestrator" if r_cid == orch_id else str(reg_candidates[r_cid].get("node") or "worker_1"),
+        )
+        for ch in descendants:
+            ch_id = ch["session_id"]
+            if ch_id == orch_id or ch_id in child_meta_by_id:
+                continue
+            child_meta_by_id[ch_id] = ch
+
+    # Assemble unique session list (Orchestrator + discovered descendants + any unlinked registry sessions)
+    session_ids_ordered: list[str] = [orch_id]
+    for ch_id in child_meta_by_id:
+        if ch_id not in session_ids_ordered:
+            session_ids_ordered.append(ch_id)
+    for r_cid in sorted(reg_parsed.keys()):
+        if r_cid not in session_ids_ordered:
+            session_ids_ordered.append(r_cid)
+
+    now_epoch = time.time()
+    agent_records: list[dict[str, Any]] = []
+    turns_by_session: dict[str, list[dict[str, Any]]] = {}
+    timeline_events: list[tuple[str, str, int, int, int, str]] = []
+    tool_calls_count: Counter[str] = Counter()
+    tool_fresh_input: Counter[str] = Counter()
+
+    for sid in session_ids_ordered:
+        is_orch = sid == orch_id
+        reg_ent = registry.get(sid) if isinstance(registry.get(sid), dict) else {}
+        ch_meta = child_meta_by_id.get(sid)
+
+        if sid in reg_parsed:
+            parsed = reg_parsed[sid]
+        elif ch_meta and ch_meta.get("transcript_path") and Path(ch_meta["transcript_path"]).is_file():
+            parsed = parse_transcript(ch_meta["transcript_path"])
+        elif ch_meta and ch_meta.get("failed_in_parent"):
+            parsed = _empty_parsed_transcript("")
+        else:
+            continue
+
+        reg_phase = str(reg_ent.get("phase") or "").strip().upper()
+        reg_retry = _safe_int(reg_ent.get("retry_count"))
+        if reg_retry > 0:
+            attempt = reg_retry + 1
+        elif reg_phase == "REWORK":
+            attempt = 2
+        else:
+            attempt = 1
+
+        if is_orch:
+            node = "orchestrator"
+            role = "Orchestrator"
+            type_name = "orchestrator"
+        elif ch_meta:
+            node = ch_meta["node"]
+            type_name = ch_meta["type_name"] or "subagent"
+            role = ch_meta["role"] or _DAG_NODE_LABELS.get(node, node)
+        else:
+            node = str(reg_ent.get("node") or "worker_1").strip().lower()
+            if node not in _DAG_NODE_LABELS:
+                node = "worker_1"
+            type_name = "worker"
+            role = _DAG_NODE_LABELS.get(node, node)
+
+        activity = _node_to_activity(node)
+
+        model_raw = (
+            str(parsed.get("model_raw") or "").strip()
+            or str(reg_ent.get("model") or "").strip()
+            or (str(ch_meta.get("model_arg") or "").strip() if ch_meta else "")
+            or "unknown"
+        )
+        model_display = _display_model(model_raw)
+
+        failed_flag = bool(parsed.get("last_step_is_error")) or bool(ch_meta and ch_meta.get("failed_in_parent"))
+        resumed_flag = (not is_orch) and bool(ch_meta and ch_meta.get("resumed"))
+        mtime = float(parsed.get("mtime") or 0.0)
+        if failed_flag:
+            status = "FAILED"
+        elif resumed_flag:
+            status = "RESUMED"
+        elif mtime > 0.0 and (now_epoch - mtime) <= RUNNING_RECENCY_SECONDS and not parsed.get("has_final_response"):
+            status = "RUNNING"
+        else:
+            status = "DONE"
+
+        turns = parsed.get("turns") or []
+        session_turn_rows: list[dict[str, Any]] = []
+        turn_phase = reg_phase or _NODE_DEFAULT_PHASE.get(node, "WORKERS")
+        prev_tools: list[str] = []
+        for t in turns:
+            t_tools = list(t.get("tools") or [])
+            t_in = _safe_int(t.get("fresh_input"))
+            t_cache = _safe_int(t.get("cache_read"))
+            t_out = _safe_int(t.get("output"))
+            t_num = _safe_int(t.get("turn"))
+            t_ts = str(t.get("ts") or "")
+            session_turn_rows.append({
+                "turn": t_num,
+                "ts": t_ts,
+                "fresh_input": t_in,
+                "cache_read": t_cache,
+                "output": t_out,
+                "delta_input": int(t.get("delta_input") or 0),
+                "tools": t_tools,
+            })
+            timeline_events.append((t_ts, sid, t_num, t_in + t_out, t_in + t_cache + t_out, turn_phase))
+            for tn in t_tools:
+                tool_calls_count[tn] += 1
+            if prev_tools:
+                shares = _allocate_integer_pro_rata(t_in, [1] * len(prev_tools))
+                for tn, sh in zip(prev_tools, shares):
+                    tool_fresh_input[tn] += sh
+            prev_tools = t_tools
+
+        turns_by_session[sid] = session_turn_rows
+        fi = _safe_int(parsed.get("fresh_input"))
+        cr = _safe_int(parsed.get("cache_read"))
+        out = _safe_int(parsed.get("output"))
+        t_count = _safe_int(parsed.get("turn_count"))
+        rec = {
+            "session_id": sid,
+            "role": role,
+            "type_name": type_name,
+            "model": model_display,
+            "model_raw": model_raw,
+            "node": node,
+            "activity": activity,
+            "attempt": attempt,
+            "status": status,
+            "started_at": str(parsed.get("started_at") or reg_ent.get("first_seen") or ""),
+            "ended_at": str(parsed.get("ended_at") or reg_ent.get("last_seen") or ""),
+            "duration_s": _safe_int(parsed.get("duration_s")),
+            "is_orchestrator": is_orch,
+            "_is_rework": attempt > 1 or reg_phase == "REWORK",
+            **_metrics_dict(fi, cr, out, t_count),
+        }
+        agent_records.append(rec)
+
+    if not agent_records:
+        return {"available": False}
+
+    # Totals
+    tot_in = sum(r["fresh_input"] for r in agent_records)
+    tot_cache = sum(r["cache_read"] for r in agent_records)
+    tot_out = sum(r["output"] for r in agent_records)
+    tot_turns = sum(r["turns"] for r in agent_records)
+    tot_metrics = _metrics_dict(tot_in, tot_cache, tot_out, tot_turns)
+    rework_tokens = sum(r["fresh_burn"] for r in agent_records if r["_is_rework"])
+    rework_pct = round(100.0 * rework_tokens / tot_metrics["fresh_burn"], 1) if tot_metrics["fresh_burn"] > 0 else 0.0
+
+    # by_agent (sorted by fresh_burn desc, stripping internal keys)
+    by_agent = [
+        {k: v for k, v in r.items() if not k.startswith("_")}
+        for r in sorted(agent_records, key=lambda r: (-r["fresh_burn"], -r["total_context"], r["session_id"]))
+    ]
+
+    # Helper to accumulate metrics groups
+    def _acc(bucket: dict[Any, list[int]], key: Any, r: dict[str, Any]) -> None:
+        arr = bucket.setdefault(key, [0, 0, 0, 0])
+        arr[0] += r["fresh_input"]
+        arr[1] += r["cache_read"]
+        arr[2] += r["output"]
+        arr[3] += r["turns"]
+
+    # by_stage (ordered by DAG order, only nodes with any usage)
+    stage_acc: dict[str, list[int]] = {}
+    for r in agent_records:
+        _acc(stage_acc, r["node"], r)
+    by_stage: list[dict[str, Any]] = []
+    ordered_nodes = sorted(stage_acc.keys(), key=lambda n: (_DAG_NODE_INDEX.get(n, 999), n))
+    for nid in ordered_nodes:
+        fi, cr, out, tc = stage_acc[nid]
+        if fi == 0 and cr == 0 and out == 0 and tc == 0:
+            continue
+        by_stage.append({
+            "node": nid,
+            "label": _DAG_NODE_LABELS.get(nid, nid),
+            "stage": _DAG_NODE_STAGES.get(nid, "Stage 3"),
+            **_metrics_dict(fi, cr, out, tc),
+        })
+
+    # by_model
+    model_acc: dict[str, list[int]] = {}
+    model_raw_counts: dict[str, Counter[str]] = {}
+    for r in agent_records:
+        md = r["model"]
+        _acc(model_acc, md, r)
+        model_raw_counts.setdefault(md, Counter())[r["model_raw"]] += max(1, r["turns"])
+    by_model: list[dict[str, Any]] = []
+    for md, (fi, cr, out, tc) in model_acc.items():
+        m_raw = model_raw_counts[md].most_common(1)[0][0]
+        by_model.append({
+            "model": md,
+            "model_raw": m_raw,
+            **_metrics_dict(fi, cr, out, tc),
+        })
+    by_model.sort(key=lambda r: (-r["fresh_burn"], -r["total_context"], r["model"]))
+
+    # by_activity
+    act_acc: dict[str, list[int]] = {}
+    for r in agent_records:
+        _acc(act_acc, r["activity"], r)
+    by_activity: list[dict[str, Any]] = []
+    for act in _ACTIVITY_ORDER:
+        fi, cr, out, tc = act_acc.get(act, [0, 0, 0, 0])
+        by_activity.append({"activity": act, **_metrics_dict(fi, cr, out, tc)})
+
+    # by_attempt
+    att_acc: dict[int, list[int]] = {}
+    for r in agent_records:
+        _acc(att_acc, r["attempt"], r)
+    by_attempt: list[dict[str, Any]] = []
+    for att in sorted(att_acc.keys()):
+        fi, cr, out, tc = att_acc[att]
+        label = "First pass" if att == 1 else f"Retry {att - 1}"
+        by_attempt.append({"attempt": att, "label": label, **_metrics_dict(fi, cr, out, tc)})
+
+    # by_story with exact integer pro-rata shared allocation
+    raw_stories = backlog_dict.get("stories") if isinstance(backlog_dict.get("stories"), list) else []
+    sprint_stories = [
+        st for st in raw_stories if isinstance(st, dict) and str(st.get("sprint_id") or "").strip() == active_sprint
+    ]
+    by_story: list[dict[str, Any]] = []
+    if sprint_stories:
+        direct_by_idx = [0] * len(sprint_stories)
+        node_to_indices: dict[str, list[int]] = {}
+        story_points_list: list[int] = []
+        for idx, st in enumerate(sprint_stories):
+            pts = _safe_int(st.get("points"))
+            story_points_list.append(pts)
+            st_node = str(st.get("node") or "").strip().lower()
+            if st_node:
+                node_to_indices.setdefault(st_node, []).append(idx)
+
+        shared_pool = 0
+        for nid, (fi, _cr, out, _tc) in stage_acc.items():
+            node_fresh = fi + out
+            if node_fresh <= 0:
+                continue
+            matched = node_to_indices.get(nid) or []
+            if nid in _SHARED_STORY_NODES or not matched:
+                shared_pool += node_fresh
+            elif len(matched) == 1:
+                direct_by_idx[matched[0]] += node_fresh
+            else:
+                local_weights = [story_points_list[i] for i in matched]
+                local_shares = _allocate_integer_pro_rata(node_fresh, local_weights)
+                for i, sh in zip(matched, local_shares):
+                    direct_by_idx[i] += sh
+
+        alloc_by_idx = _allocate_integer_pro_rata(shared_pool, story_points_list)
+        for idx, st in enumerate(sprint_stories):
+            d = direct_by_idx[idx]
+            a = alloc_by_idx[idx]
+            total_st = d + a
+            pts = story_points_list[idx]
+            by_story.append({
+                "story_id": str(st.get("id") or ""),
+                "title": str(st.get("title") or ""),
+                "sprint_id": active_sprint,
+                "points": pts,
+                "node": str(st.get("node") or ""),
+                "direct": d,
+                "allocated": a,
+                "total": total_st,
+                "tokens_per_point": int(round(total_st / pts)) if pts > 0 else 0,
+                "status": str(st.get("column") or st.get("status") or "BACKLOG"),
+            })
+
+    story_points_total = sum(s["points"] for s in by_story)
+    tokens_per_point_total = (
+        int(round(tot_metrics["fresh_burn"] / story_points_total)) if story_points_total > 0 else 0
+    )
+
+    totals = {
+        **tot_metrics,
+        "rework_tokens": rework_tokens,
+        "rework_pct": rework_pct,
+        "story_points": story_points_total,
+        "tokens_per_point": tokens_per_point_total,
+    }
+
+    # by_sprint (ledger history + live sprint)
+    sprint_title = f"Sprint {active_sprint}"
+    raw_sprints = backlog_dict.get("sprints") if isinstance(backlog_dict.get("sprints"), list) else []
+    for sp in raw_sprints:
+        if isinstance(sp, dict) and str(sp.get("id") or "").strip() == active_sprint and sp.get("title"):
+            sprint_title = str(sp["title"])
+            break
+    else:
+        ft = str(state_dict.get("feature_title") or "").strip()
+        if ft and not ft.startswith("Idle"):
+            sprint_title = ft
+
+    act_fresh = {a["activity"]: a["fresh_burn"] for a in by_activity}
+    live_sprint_row = {
+        "sprint_id": active_sprint,
+        "title": sprint_title,
+        "dev": act_fresh.get("Dev", 0),
+        "test": act_fresh.get("Test", 0),
+        "verify": act_fresh.get("Verify", 0),
+        "review": act_fresh.get("Review", 0),
+        "orchestration": act_fresh.get("Orchestration", 0),
+        "fresh_burn": totals["fresh_burn"],
+        "total_context": totals["total_context"],
+        "story_points": story_points_total,
+        "tokens_per_point": tokens_per_point_total,
+        "rework_tokens": rework_tokens,
+    }
+    sprint_map = {row["sprint_id"]: row for row in _read_token_ledger(root)}
+    sprint_map[active_sprint] = live_sprint_row
+    by_sprint = [sprint_map[k] for k in sorted(sprint_map.keys())]
+
+    # by_tool
+    by_tool = [
+        {"tool": tn, "calls": int(cnt), "fresh_input": int(tool_fresh_input.get(tn, 0))}
+        for tn, cnt in tool_calls_count.items()
+    ]
+    by_tool.sort(key=lambda r: (-r["fresh_input"], -r["calls"], r["tool"]))
+
+    # timeline (cumulative, time-ordered)
+    timeline_events.sort(key=lambda item: (item[0] or "9999", item[1], item[2]))
+    cum_fresh = 0
+    cum_total = 0
+    timeline: list[dict[str, Any]] = []
+    for t_ts, _sid, _tnum, t_fresh, t_total, t_phase in timeline_events:
+        cum_fresh += t_fresh
+        cum_total += t_total
+        timeline.append({
+            "ts": t_ts,
+            "cumulative_fresh": cum_fresh,
+            "cumulative_total": cum_total,
+            "phase": t_phase,
+        })
+
+    # gates
+    state_nodes = state_dict.get("nodes") if isinstance(state_dict.get("nodes"), dict) else {}
+    gates: list[dict[str, Any]] = []
+    for g_node in ("verifier", "tester", "evaluator"):
+        fi, _cr, out, _tc = stage_acc.get(g_node, [0, 0, 0, 0])
+        gates.append({
+            "node": g_node,
+            "fresh_burn": fi + out,
+            "defects_caught": _count_gate_defects(state_nodes.get(g_node)),
+        })
+
+    # model_windows
+    model_windows = dict(_STATIC_MODEL_WINDOWS)
+    for row in by_model:
+        md = row["model"]
+        if md not in model_windows:
+            model_windows[md] = DEFAULT_MODEL_WINDOW
+
+    return {
+        "available": True,
+        "sprint_id": active_sprint,
+        "totals": totals,
+        "by_stage": by_stage,
+        "by_agent": by_agent,
+        "by_model": by_model,
+        "by_activity": by_activity,
+        "by_attempt": by_attempt,
+        "by_story": by_story,
+        "by_sprint": by_sprint,
+        "by_tool": by_tool,
+        "timeline": timeline,
+        "turns_by_session": turns_by_session,
+        "gates": gates,
+        "model_windows": model_windows,
+    }
 
 
 def build_snapshot(
@@ -676,6 +1885,13 @@ def build_snapshot(
             except Exception:
                 pass
 
+    try:
+        usage = build_usage(root, state, backlog)
+        if not isinstance(usage, dict) or "available" not in usage:
+            usage = {"available": False}
+    except Exception:
+        usage = {"available": False}
+
     return {
         "workspace": str(root) if root else "",
         "workspaces": workspaces,
@@ -684,4 +1900,5 @@ def build_snapshot(
         "recent_events": recent_events,
         "git_branches": git_branches,
         "branch_diff": branch_diff,
+        "usage": usage,
     }

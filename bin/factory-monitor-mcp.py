@@ -131,7 +131,7 @@ def handle_request(req: dict[str, Any], data_dir: Path | None) -> None:
                     "tools": {"listChanged": False},
                     "resources": {"subscribe": False, "listChanged": False},
                 },
-                "serverInfo": {"name": "software-factory-monitor", "version": "2.0.0"},
+                "serverInfo": {"name": "software-factory-monitor", "version": "2.1.0"},
             },
         )
         return
