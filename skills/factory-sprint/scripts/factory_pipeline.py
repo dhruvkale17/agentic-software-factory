@@ -11,7 +11,6 @@ Args schema:
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 import subprocess
@@ -52,7 +51,7 @@ def _default_nodes(sprint_id: str) -> dict[str, dict[str, Any]]:
         "staging_merge": {"status": "IDLE", "model": "Git Merge", "branch": staging_branch, "summary": "Sequential --no-ff merge"},
         "verifier": {"status": "IDLE", "model": "Flash", "branch": staging_branch, "summary": "", "checks": []},
         "tester": {"status": "IDLE", "model": "Worker Tier", "branch": staging_branch, "summary": "", "unit_passed": 0, "unit_total": 0, "holdout_passed": 0, "holdout_total": 0, "checks": []},
-        "evaluator": {"status": "IDLE", "model": "Inherit", "branch": staging_branch, "summary": "", "stage1_spec": None, "stage2_quality": None, "checks": []},
+        "evaluator": {"status": "IDLE", "model": "Inherit", "branch": staging_branch, "summary": "", "stage1_spec": None, "stage2_quality": None, "checks": [], "non_blocking_notes": []},
         "merge_gate": {"status": "IDLE", "model": "Human Gate", "branch": staging_branch, "summary": "Option A: Human Merge Gate"},
         "trunk_check": {"status": "IDLE", "model": "Main Trunk", "branch": "main", "summary": "Post-merge regression & retro"},
     }
@@ -140,19 +139,21 @@ def _record_tech_debt_notes(notes: list[str], sprint_id: str) -> None:
                 max_td = max(max_td, int(m.group(1)))
 
     added = False
-    for note in cleaned:
-        if note.lower() in existing_titles:
+    for clean in cleaned:
+        if clean.lower() in existing_titles:
             continue
         max_td += 1
-        existing_titles.add(note.lower())
+        existing_titles.add(clean.lower())
         stories.append({
             "id": f"TD-{max_td:02d}",
-            "title": note,
+            "sprint_id": "BACKLOG",
+            "node": "",
+            "title": clean,
+            "description": f"Auto-captured Evaluator non-blocking note from Sprint {sprint_id}.",
             "status": "BACKLOG",
-            "sprint_id": "",
-            "origin_sprint": sprint_id,
-            "source": "evaluator_non_blocking_note",
-            "created_at": _now_iso(),
+            "tag": "Tech Debt",
+            "points": 1,
+            "acceptance_criteria": [clean],
         })
         added = True
 
@@ -546,6 +547,7 @@ Prefix blocking_issues with slice attribution (`[w1]`, `[w2]`, `[w3]`, `[foundat
                 "stage1_spec": eval_res["stage1_spec"],
                 "stage2_quality": eval_res["stage2_quality"],
                 "checks": eval_res.get("blocking_issues", []),
+                "non_blocking_notes": eval_res.get("non_blocking_notes", []),
                 "summary": eval_res.get("summary", ""),
             })
             _save_state(state)
@@ -612,16 +614,5 @@ Issues:
     return result
 
 
-def _entrypoint() -> None:
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
-    if loop is not None and loop.is_running():
-        loop.create_task(run_pipeline())
-    else:
-        asyncio.run(run_pipeline())
-
-
 if "WORKSPACES" in globals():
-    _entrypoint()
+    await run_pipeline()

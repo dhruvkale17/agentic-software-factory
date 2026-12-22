@@ -26,15 +26,17 @@ from typing import Any
 MAX_EVENT_LINES = 2000
 TRIM_KEEP_LINES = 1500
 
+_GIT_CMD_PREFIX = r"\bgit\b(?:\s+-C\s+(?:\"[^\"]*\"|'[^']*'|\S+))*"
+
 DESTRUCTIVE_GIT_PATTERNS = [
-    (re.compile(r"\bgit\s+push\b[^\n]*(?:--force(?:-with-lease)?|\s-f\b)", re.IGNORECASE),
+    (re.compile(_GIT_CMD_PREFIX + r"\s+push\b[^\n]*(?:--force(?:-with-lease)?|\s-f\b)", re.IGNORECASE),
      "Blocked destructive command: force-pushing (`git push --force` / `-f`) is forbidden by Software Factory policy. "
      "To persist a local worker branch into the main repo, use 'git -C <main_repo> fetch <worker_dir> <branch>:<branch>' instead of force-pushing."),
-    (re.compile(r"\bgit\s+branch\s+-D\s+main\b"),
+    (re.compile(_GIT_CMD_PREFIX + r"\s+branch\s+-D\s+main\b"),
      "Blocked destructive command: deleting `main` branch is forbidden."),
 ]
 
-RESET_HARD_RE = re.compile(r"\bgit\s+reset\s+--hard\b", re.IGNORECASE)
+RESET_HARD_RE = re.compile(_GIT_CMD_PREFIX + r"\s+reset\s+--hard\b", re.IGNORECASE)
 HOLDOUT_PATH_RE = re.compile(r"(?:^|[/\\\s'\"`])\.factory/holdouts(?:/|\\|\b)", re.IGNORECASE)
 WORKER_BRANCH_RE = re.compile(r"^factory/[^/]+-w\d+(?:-|$)")
 

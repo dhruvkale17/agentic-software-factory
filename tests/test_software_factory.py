@@ -94,7 +94,12 @@ class TestHookGuardAndTelemetry(unittest.TestCase):
         return proc.returncode, out
 
     def test_pretool_blocks_force_push(self) -> None:
-        for cmd in ("git push origin main --force", "git push -f origin factory/001-w1"):
+        for cmd in (
+            "git push origin main --force",
+            "git push -f origin factory/001-w1",
+            "git -C /tmp/repo push --force origin main",
+            'git -C "/tmp/my repo" push --force-with-lease origin main',
+        ):
             _, out = self._run_hook(
                 {
                     "hookEventName": "PreToolUse",
@@ -105,19 +110,31 @@ class TestHookGuardAndTelemetry(unittest.TestCase):
             self.assertEqual(out.get("decision"), "deny", f"Expected force-push block for {cmd}")
             self.assertIn("force", out.get("reason", "").lower())
 
+    def test_pretool_blocks_delete_main_and_git_c_variants(self) -> None:
+        for cmd in ("git branch -D main", "git -C /tmp/repo branch -D main"):
+            _, out = self._run_hook(
+                {
+                    "hookEventName": "PreToolUse",
+                    "cwd": str(self.ws),
+                    "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}},
+                }
+            )
+            self.assertEqual(out.get("decision"), "deny", f"Expected delete-main block for {cmd}")
+
     def test_pretool_blocks_reset_hard_main(self) -> None:
-        _, out = self._run_hook(
-            {
-                "hookEventName": "PreToolUse",
-                "cwd": str(self.ws),
-                "toolCall": {
-                    "name": "run_command",
-                    "args": {"CommandLine": "git reset --hard main"},
-                },
-            }
-        )
-        self.assertEqual(out.get("decision"), "deny")
-        self.assertIn("reset --hard", out.get("reason", "").lower())
+        for cmd in ("git reset --hard main", "git -C /tmp/repo reset --hard main"):
+            _, out = self._run_hook(
+                {
+                    "hookEventName": "PreToolUse",
+                    "cwd": str(self.ws),
+                    "toolCall": {
+                        "name": "run_command",
+                        "args": {"CommandLine": cmd},
+                    },
+                }
+            )
+            self.assertEqual(out.get("decision"), "deny", f"Expected reset --hard block for {cmd}")
+            self.assertIn("reset --hard", out.get("reason", "").lower())
 
         # Also block `git reset --hard` without argument when checked out on `main`
         git_dir = self.ws / ".git"
@@ -714,14 +731,47 @@ class TestRepoHygiene(unittest.TestCase):
         hooks_meta = json.loads((PLUGIN_ROOT / "hooks.json").read_text(encoding="utf-8"))
         self.assertIsInstance(hooks_meta, dict)
 
-        for py_file in PLUGIN_ROOT.rglob("*.py"):
-            if "__pycache__" in py_file.parts:
-                continue
-            if "skills" in py_file.parts:
-                src = py_file.read_text(encoding="utf-8")
-                compile(src, str(py_file), "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
-            else:
-                py_compile.compile(str(py_file), doraise=True)
+        with tempfile.TemporaryDirectory(prefix="sf-pyc-") as tmp_pyc_dir:
+            for folder in ("bin", "scripts", "tests"):
+                py_files = sorted((PLUGIN_ROOT / folder).glob("*.py"))
+                self.assertTrue(py_files, f"Expected Python files in {folder}/")
+                for idx, py_file in enumerate(py_files):
+                    cfile = Path(tmp_pyc_dir) / f"{folder}_{idx}.pyc"
+                    py_compile.compile(str(py_file), cfile=str(cfile), doraise=True)
+
+        pipeline_path = PLUGIN_ROOT / "skills" / "factory-sprint" / "scripts" / "factory_pipeline.py"
+        self.assertTrue(pipeline_path.is_file(), "Missing skills/factory-sprint/scripts/factory_pipeline.py")
+        pipeline_src = pipeline_path.read_text(encoding="utf-8")
+        compile(pipeline_src, str(pipeline_path), "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+        self.assertIn("await run_pipeline()", pipeline_src)
+
+    def test_pipeline_tech_debt_schema_parity(self) -> None:
+        pipeline_path = PLUGIN_ROOT / "skills" / "factory-sprint" / "scripts" / "factory_pipeline.py"
+        src = pipeline_path.read_text(encoding="utf-8")
+        # Strip top-level await block so helper functions can be unit-tested directly
+        exec_src = src.replace('if "WORKSPACES" in globals():\n    await run_pipeline()', "")
+        with tempfile.TemporaryDirectory(prefix="sf-pipe-td-") as td:
+            repo_dir = Path(td)
+            ns: dict[str, Any] = {"WORKSPACES": [str(repo_dir)], "__name__": "factory_pipeline_test"}
+            exec(compile(exec_src, str(pipeline_path), "exec"), ns)
+            ns["_record_tech_debt_notes"](["Unify retry backoff helper"], "009")
+            backlog = json.loads((repo_dir / ".factory" / "backlog.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(backlog["stories"]), 1)
+            story = backlog["stories"][0]
+            self.assertEqual(
+                story,
+                {
+                    "id": "TD-01",
+                    "sprint_id": "BACKLOG",
+                    "node": "",
+                    "title": "Unify retry backoff helper",
+                    "description": "Auto-captured Evaluator non-blocking note from Sprint 009.",
+                    "status": "BACKLOG",
+                    "tag": "Tech Debt",
+                    "points": 1,
+                    "acceptance_criteria": ["Unify retry backoff helper"],
+                },
+            )
 
 
 if __name__ == "__main__":

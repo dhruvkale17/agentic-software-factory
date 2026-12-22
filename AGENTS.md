@@ -1,7 +1,7 @@
 # Software Factory — Contributor & QA Operational Guide
 
 - **Project & Stack:** Zero-dependency Python 3.10+ & Vanilla JS/HTML Antigravity Plugin (MCP App JSON-RPC 2.0 stdio server, SSE web dashboard, protojson lifecycle hooks, skills, rules, and 4 role-isolated subagents).
-- **Verify Command:** `python3 -m py_compile bin/*.py scripts/*.py skills/factory-sprint/scripts/*.py`
+- **Verify Command:** `python3 -m py_compile bin/*.py scripts/*.py && python3 -c 'import ast, pathlib; p = pathlib.Path("skills/factory-sprint/scripts/factory_pipeline.py"); compile(p.read_text(), str(p), "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)'`
 - **Test Command:** `python3 -m unittest discover -s tests -v`
 - **Shared Hotspots (Phase 0 Only):** `AGENTS.md`, `plugin.json`, `.gitignore`, `LICENSE`
 
