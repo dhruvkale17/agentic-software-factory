@@ -77,11 +77,22 @@
     background-image: radial-gradient(var(--bd0) 1px, transparent 1px);
     background-size: 18px 18px;
   }
-  .dag-stage { position: relative; width: 1400px; height: 348px; flex: 0 0 auto; }
-  .dag-svg { position: absolute; inset: 0; width: 1400px; height: 348px; pointer-events: none; }
+  .dag-stage { position: relative; width: 1840px; height: 376px; flex: 0 0 auto; }
+  .dag-svg { position: absolute; inset: 0; width: 1840px; height: 376px; pointer-events: none; }
   .wire { fill: none; stroke-width: 2; stroke: var(--bd0); }
   .wire-pass { stroke: var(--ok); stroke-opacity: 0.75; }
   .wire-fail { stroke: var(--err); stroke-dasharray: 5 4; }
+  .wire-skipped { stroke: var(--bd0); stroke-dasharray: 3 4; stroke-opacity: 0.45; }
+  .wire-rework-muted { fill: none; stroke: var(--bd0); stroke-width: 1.75; stroke-dasharray: 4 5; stroke-opacity: 0.55; }
+  .wire-rework-warn { fill: none; stroke: var(--warn); stroke-width: 2; stroke-dasharray: 6 4; stroke-opacity: 0.9; }
+  .wire-rework-live {
+    fill: none; stroke: var(--warn); stroke-width: 2.25; stroke-dasharray: 7 5;
+    animation: flow 0.8s linear infinite;
+  }
+  .rework-pill-bg { fill: var(--bg1); stroke: var(--bd0); stroke-width: 1; }
+  .rework-pill-bg.warn { stroke: var(--warn); }
+  .rework-pill-text { font-family: var(--font); font-size: 10.5px; font-weight: 600; fill: var(--fg1); }
+  .rework-pill-text.warn { fill: var(--warn); }
   .wire-live {
     stroke: var(--live); stroke-dasharray: 7 5;
     animation: flow 0.8s linear infinite;
@@ -90,8 +101,8 @@
   .dag-node {
     position: absolute; text-align: left; cursor: pointer;
     background: var(--bg1); color: var(--fg0);
-    border: 1px solid var(--bd0); border-radius: 10px; padding: 8px 10px;
-    display: flex; flex-direction: column; justify-content: space-between;
+    border: 1px solid var(--bd0); border-radius: 10px; padding: 7px 9px;
+    display: flex; flex-direction: column; justify-content: space-between; gap: 2px;
     box-shadow: 0 2px 8px rgba(0,0,0,0.16);
     transition: border-color 0.15s, transform 0.1s;
   }
@@ -101,8 +112,10 @@
   .dag-node.st-pass { border-color: var(--ok); }
   .dag-node.st-fail { border-color: var(--err); }
   .dag-node.st-ready { border-color: var(--warn); }
+  .dag-node.st-skipped { opacity: 0.52; border-style: dashed; }
   .node-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .node-title { font-weight: 700; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .node-role { font-size: 9.5px; color: var(--fg1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; }
   .status-pill {
     font-size: 9px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
     background: var(--bg2); color: var(--fg1); flex-shrink: 0;
@@ -111,6 +124,7 @@
   .status-pill.st-pass { background: rgba(63,185,80,0.2); color: var(--ok); }
   .status-pill.st-fail { background: rgba(248,81,73,0.2); color: var(--err); }
   .status-pill.st-ready { background: rgba(210,153,34,0.22); color: var(--warn); }
+  .status-pill.st-skipped { background: var(--bg2); color: var(--fg1); }
   .node-pills { display: flex; gap: 4px; overflow: hidden; }
   .pill {
     font-size: 9.5px; padding: 1px 5px; border-radius: 4px; background: var(--bg2);
@@ -137,6 +151,8 @@
   .drawer-body { flex: 1 1 auto; overflow: auto; padding: 10px 12px; }
   .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  @media (max-width: 960px) { .grid-4 { grid-template-columns: repeat(2, 1fr); } }
   .panel { background: var(--bg0); border: 1px solid var(--bd0); border-radius: 8px; padding: 8px 10px; }
   .panel-hd { font-weight: 700; margin-bottom: 6px; font-size: 11px; }
   .sub-hd { font-size: 10px; color: var(--fg1); font-weight: 600; margin-bottom: 4px; }
@@ -288,7 +304,7 @@
       <div id="kb-board" class="kb-board"></div>
     </div>
     <div id="dag-stage" class="dag-stage" style="display:none">
-      <svg id="dag-wires" class="dag-svg" viewBox="0 0 1400 348"></svg>
+      <svg id="dag-wires" class="dag-svg" viewBox="0 0 1840 376"></svg>
       <div id="dag-nodes"></div>
     </div>
   </main>
@@ -410,32 +426,36 @@ Boolean requesting whether a visible border and background is provided by the ho
 - "app": Tool callable by the app from this server only`),entrypoints:ee(cE).optional().describe("Ways for the user to open this tool's view from the host's own UI.\nOnly has an effect on a tool that declares a UI resource.\nTo ignore malformed entries as the specification requires, read it with the\nSDK's `getToolEntrypoints()`: `McpUiToolMetaSchema` rejects the whole object for one."),csp:Jn().optional(),permissions:Jn().optional()}),JA=m({mimeTypes:ee(u()).optional().describe('Array of supported MIME types for UI resources.\nMust include `"text/html;profile=mcp-app"` for MCP Apps support.')}),QA=m({method:f("ui/download-file"),params:m({contents:ee(P([vi,Si])).describe("Resource contents to download \u2014 embedded (inline data) or linked (host fetches). Uses standard MCP resource types.")})}),KA=m({method:f("ui/message"),params:m({role:f("user").describe('Message role, currently only "user" is supported.'),content:ee(jt).describe("Message content blocks (text, image, etc.).")})}),WA=m({method:f("ui/notifications/sandbox-resource-ready"),params:m({html:u().describe("HTML content to load into the inner iframe."),sandbox:u().optional().describe("Optional override for the inner iframe's sandbox attribute."),csp:Vv.optional().describe("CSP configuration from resource metadata."),permissions:Fv.optional().describe("Sandbox permissions from resource metadata.")})}),lE=m({method:f("ui/notifications/tool-result"),params:tr.describe("Standard MCP tool execution result.")}),Sw=m({toolInfo:m({id:bt.optional().describe("JSON-RPC id of the tools/call request."),tool:er.describe("Tool definition including name, inputSchema, etc.")}).optional().describe("Metadata of the tool call that instantiated this App."),theme:FP.optional().describe("Current color theme preference."),styles:eE.optional().describe("Style configuration for theming the app."),displayMode:nr.optional().describe("How the UI is currently displayed."),availableDisplayModes:ee(nr).optional().describe("Display modes the host supports."),containerDimensions:P([m({height:k().describe("Fixed container height in pixels.")}),m({maxHeight:P([k(),ai()]).optional().describe("Maximum container height in pixels.")})]).and(P([m({width:k().describe("Fixed container width in pixels.")}),m({maxWidth:P([k(),ai()]).optional().describe("Maximum container width in pixels.")})])).optional().describe(`Container dimensions. Represents the dimensions of the iframe or other
 container holding the app. Specify either width or maxWidth, and either height or maxHeight.`),locale:u().optional().describe("User's language and region preference in BCP 47 format."),timeZone:u().optional().describe("User's timezone in IANA format."),userAgent:u().optional().describe("Host application identifier."),platform:P([f("web"),f("desktop"),f("mobile")]).optional().describe("Platform type for responsive design decisions."),deviceCapabilities:m({touch:O().optional().describe("Whether the device supports touch input."),hover:O().optional().describe("Whether the device supports hover interactions.")}).optional().describe("Device input capabilities."),safeAreaInsets:m({top:k().describe("Top safe area inset in pixels."),right:k().describe("Right safe area inset in pixels."),bottom:k().describe("Bottom safe area inset in pixels."),left:k().describe("Left safe area inset in pixels.")}).optional().describe("Mobile safe area boundaries in pixels."),viewState:U(u(),j().describe("State last saved for this View instance via ui/set-view-state, or null if nothing is saved. Sent only in the ui/initialize result.")).optional().nullable().describe("State last saved for this View instance via ui/set-view-state, or null if nothing is saved. Sent only in the ui/initialize result.")}).passthrough(),uE=m({method:f("ui/notifications/host-context-changed"),params:Sw.describe("Partial context update containing only changed fields.")}),GA=m({method:f("ui/update-model-context"),params:m({content:ee(jt).optional().describe("Context content blocks (text, image, etc.)."),structuredContent:U(u(),j().describe("Structured content for machine-readable context data.")).optional().describe("Structured content for machine-readable context data.")})}),YA=m({method:f("ui/initialize"),params:m({appInfo:Ot.describe("App identification (name and version)."),appCapabilities:oE.describe("Features and capabilities this app provides."),protocolVersion:u().describe("Protocol version this app supports.")})}),dE=m({protocolVersion:u().describe('Negotiated protocol version string (e.g., "2025-11-21").'),hostInfo:Ot.describe("Host application identification and version."),hostCapabilities:iE.describe("Features and capabilities provided by the host."),hostContext:Sw.describe("Rich context about the host environment.")}).passthrough(),mE={target:"draft-2020-12"};bd=class e extends Av{_appInfo;_appCapabilities;options;_hostCapabilities;_hostInfo;_hostContext;_viewStateSaves=0;_lastStoredViewStateSave=0;_registeredTools={};_webMcpMirrors=new Map;_webMcpCallCount=0;_webMcpWatched;_initializedSent=!1;_registeredEvents=new Set;_events=new Mv;_methods=new qv;setRequestHandler=(...t)=>{let[r,...o]=mw("request",t)??t;this._methods.claim(r,"setRequestHandler"),super.setRequestHandler.call(this,r,...o)};setNotificationHandler=(...t)=>{let[r,...o]=mw("notification",t)??t;this._methods.claim(r,"setNotificationHandler"),super.setNotificationHandler.call(this,r,...o)};removeRequestHandler=t=>{this._methods.release(t),super.removeRequestHandler(t)};removeNotificationHandler=t=>{this._methods.release(t),super.removeNotificationHandler(t)};replaceRequestHandler=(t,...r)=>{this._methods.replace(t),super.setRequestHandler.call(this,t,...r)};_assertInitialized(t){if(this._initializedSent)return;let r=`[ext-apps] App.${t}() called before connect() completed the ui/initialize handshake. Await app.connect() before calling this method, or move data loading to an ontoolresult handler.`;if(this.options?.strict)throw Error(r);console.warn(`${r}. This will throw in a future release.`)}eventSchemas={toolinput:WP,toolinputpartial:GP,toolresult:lE,toolcancelled:YP,hostcontextchanged:uE};static ONE_SHOT_EVENTS=new Set(["toolinput","toolinputpartial","toolresult","toolcancelled"]);_everHadListener=new Set;_assertHandlerTiming(t){if(!e.ONE_SHOT_EVENTS.has(t)||this._everHadListener.has(t)||(this._everHadListener.add(t),!this._initializedSent))return;let r=`[ext-apps] "${String(t)}" handler registered after connect() completed the ui/initialize handshake. The host may have already sent this notification. Register handlers before calling app.connect().`;if(this.options?.strict)throw Error(r);console.warn(r)}setEventHandler(t,r){r&&this._assertHandlerTiming(t),this._ensureEventSlot(t),this._events.setHandler(t,r)}addEventListener(t,r){this._assertHandlerTiming(t),this._ensureEventSlot(t),this._events.addEventListener(t,r)}removeEventListener(t,r){this._events.removeEventListener(t,r)}_ensureEventSlot(t){if(this._registeredEvents.has(t))return;let r=this.eventSchemas[t];if(!r)throw Error(`Unknown event: ${String(t)}`);this.setNotificationHandler(r.shape.method.value,{params:r.shape.params},o=>{let n=o;t==="hostcontextchanged"&&(this._hostContext={...this._hostContext,...n}),this._events.dispatch(t,n)}),this._registeredEvents.add(t)}getEventHandler(t){return this._events.getHandler(t)}warnIfRequestHandlerReplaced(t,r,o){r&&o&&console.warn(`[MCP Apps] ${t} handler replaced. Previous handler will no longer be called.`)}constructor(t,r={},o={autoResize:!0}){super(o),this._appInfo=t,this._appCapabilities=r,this.options=o,this._methods.replace("notifications/cancelled"),this._methods.replace("notifications/progress"),!o.allowUnsafeEval&&le({jitless:!0}),this.replaceRequestHandler("ping",n=>(console.log("Received ping:",n.params),{})),this.setEventHandler("hostcontextchanged",void 0)}buildContext(t){return t}registerAppCapabilities(t){if(this.transport)throw Error("Cannot register capabilities after transport is established");this._appCapabilities=pE(this._appCapabilities,t)}registerTool(t,r,o){if(this._registeredTools[t])throw Error(`Tool ${t} is already registered`);let n=this,i=()=>{n._initializedSent&&n._appCapabilities.tools?.listChanged&&n.sendToolListChanged(),n.syncWebMcpMirror(t)},a=r.inputSchema!==void 0,s={title:r.title,description:r.description,inputSchema:r.inputSchema,outputSchema:r.outputSchema,annotations:r.annotations,_meta:r._meta,enabled:!0,enable(){this.enabled=!0,i()},disable(){this.enabled=!1,i()},update(c){Object.assign(this,c),i()},remove(){n._registeredTools[t]===s&&(delete n._registeredTools[t],i())},handler:async(c,l)=>{if(!s.enabled)throw Error(`Tool ${t} is disabled`);let d;if(a){let h=s.inputSchema,g=h?await fw(h,c??{},`Invalid input for tool ${t}: `):c??{};d=await o(g,l)}else d=await o(l);return s.outputSchema&&!d.isError&&(d.structuredContent=await fw(s.outputSchema,d.structuredContent,`Invalid output for tool ${t}: `)),d}};return this._registeredTools[t]=s,!this._appCapabilities.tools&&!this.transport&&this.registerAppCapabilities({tools:{listChanged:!0}}),this.ensureToolHandlersInitialized(),i(),s}_toolHandlersInitialized=!1;ensureToolHandlersInitialized(){this._toolHandlersInitialized||(this._toolHandlersInitialized=!0,this.oncalltool=async(t,r)=>{let o=this._registeredTools[t.name];if(o)return o.handler(t.arguments,r);let n=await this.callWebMcpBridgedTool(t,r.mcpReq.signal);if(n)return n;throw Error(`Tool ${t.name} not found`)},this.onlisttools=async(t,r)=>{let o=await Promise.all(Object.entries(this._registeredTools).filter(([n,i])=>i.enabled).map(async([n,i])=>{let a={name:n,title:i.title,description:i.description,inputSchema:i.inputSchema?await Lv(i.inputSchema,"input"):{type:"object",properties:{}}};return i.outputSchema&&(a.outputSchema=await Lv(i.outputSchema,"output")),i.annotations&&(a.annotations=i.annotations),i._meta&&(a._meta=i._meta),a}));return o.push(...await this.listWebMcpBridgedTools()),{tools:o}})}async listWebMcpBridgedTools(){if(this.options?.webMcpBridge===!1)return[];let t=Sd();if(!t)return[];try{return(await Dv(t)).flatMap(r=>{let o=Uv(r);return o&&!this._registeredTools[o.name]?[o]:[]})}catch{return[]}}async callWebMcpBridgedTool(t,r){if(this.options?.webMcpBridge===!1||this._registeredTools[t.name])return;let o=Sd();if(!o)return;let n,i;try{if(n=await Dv(o),i=n.find(a=>{try{return a.name===t.name}catch{return!1}}),!i||!Uv(i))return}catch{return}try{let a=LP(await o.executeTool(i,ZP(n,t.arguments??{}),{signal:r}));return{content:[],structuredContent:vw(a)?a:{result:a}}}catch(a){return{content:[{type:"text",text:VP(a)}],isError:!0}}}syncWebMcpMirror(t){if(this._webMcpMirrors.get(t)?.abort(),this._webMcpMirrors.delete(t),this.options?.webMcpBridge===!1)return;let r=this._registeredTools[t];if(!r?.enabled)return;let o=DP();if(!o)return;let n=new AbortController;this._webMcpMirrors.set(t,n),this.mirrorToWebMcp(t,r,o,n.signal)}async mirrorToWebMcp(t,r,o,n){try{let i=r.inputSchema?await Lv(r.inputSchema,"input"):void 0;if(n.aborted)return;await o.registerTool({name:t,title:r.title,description:r.description||r.title||t,inputSchema:i,annotations:r.annotations?.readOnlyHint===void 0?void 0:{readOnlyHint:r.annotations.readOnlyHint},execute:async(a,s)=>{let c=await r.handler(a,this.buildWebMcpContext(s.signal));if(c.isError)throw Error(UP(c));return c.structuredContent??{content:c.content}}},{signal:n})}catch(i){n.aborted||console.warn(`[MCP Apps] Tool "${t}" could not be mirrored into document.modelContext:`,i)}}buildWebMcpContext(t){return{mcpReq:{id:`webmcp-${++this._webMcpCallCount}`,method:"tools/call",signal:t,requestState:()=>{},send:(...r)=>this.request(...r),notify:r=>this.notification(r)}}}watchWebMcpToolChanges(){if(this.options?.webMcpBridge===!1)return;let t=Sd();if(!t||t===this._webMcpWatched?.consumer)return;let r=()=>{this.transport&&this._initializedSent&&this._appCapabilities.tools?.listChanged&&this.sendToolListChanged()};this.unwatchWebMcpToolChanges();try{t.addEventListener("toolchange",r),this._webMcpWatched={consumer:t,listener:r}}catch{this._webMcpWatched=void 0}}unwatchWebMcpToolChanges(){try{this._webMcpWatched?.consumer.removeEventListener("toolchange",this._webMcpWatched.listener)}catch{}this._webMcpWatched=void 0}_onclose(){this.unwatchWebMcpToolChanges();for(let t of this._webMcpMirrors.values())t.abort();this._webMcpMirrors.clear(),super._onclose()}async sendToolListChanged(t={}){this._assertInitialized("sendToolListChanged"),await this.notification({method:"notifications/tools/list_changed",params:t})}getHostCapabilities(){return this._hostCapabilities}getHostVersion(){return this._hostInfo}getHostContext(){return this._hostContext}get ontoolinput(){return this.getEventHandler("toolinput")}set ontoolinput(t){this.setEventHandler("toolinput",t)}get ontoolinputpartial(){return this.getEventHandler("toolinputpartial")}set ontoolinputpartial(t){this.setEventHandler("toolinputpartial",t)}get ontoolresult(){return this.getEventHandler("toolresult")}set ontoolresult(t){this.setEventHandler("toolresult",t)}get ontoolcancelled(){return this.getEventHandler("toolcancelled")}set ontoolcancelled(t){this.setEventHandler("toolcancelled",t)}get onhostcontextchanged(){return this.getEventHandler("hostcontextchanged")}set onhostcontextchanged(t){this.setEventHandler("hostcontextchanged",t)}_onteardown;get onteardown(){return this._onteardown}set onteardown(t){this.warnIfRequestHandlerReplaced("onteardown",this._onteardown,t),this._onteardown=t,this.replaceRequestHandler("ui/resource-teardown",{params:nE.shape.params,result:rE},(r,o)=>{if(!this._onteardown)throw Error("No onteardown handler set");return this._onteardown(r,o)})}_oncalltool;get oncalltool(){return this._oncalltool}set oncalltool(t){this.warnIfRequestHandlerReplaced("oncalltool",this._oncalltool,t),this._oncalltool=t,this.replaceRequestHandler("tools/call",(r,o)=>{if(!this._oncalltool)throw Error("No oncalltool handler set");return this._oncalltool(r.params,o)})}_onlisttools;get onlisttools(){return this._onlisttools}set onlisttools(t){this.warnIfRequestHandlerReplaced("onlisttools",this._onlisttools,t),this._onlisttools=t,this.replaceRequestHandler("tools/list",(r,o)=>{if(!this._onlisttools)throw Error("No onlisttools handler set");return this._onlisttools(r.params,o)})}assertCapabilityForMethod(t){switch(t){case"sampling/createMessage":if(!this._hostCapabilities?.sampling)throw Error(`Host does not support sampling (required for ${t})`);break}}assertRequestHandlerCapability(t){switch(t){case"tools/call":case"tools/list":if(!this._appCapabilities.tools)throw Error(`Client does not support tool capability (required for ${t})`);return;default:return}}assertNotificationCapability(t){}async callServerTool(t,r){if(this._assertInitialized("callServerTool"),typeof t=="string")throw Error(`callServerTool() expects an object as its first argument, but received a string ("${t}"). Did you mean: callServerTool({ name: "${t}", arguments: { ... } })?`);return await this.request({method:"tools/call",params:t},{onprogress:()=>{},resetTimeoutOnProgress:!0,...r})}async readServerResource(t,r){return this._assertInitialized("readServerResource"),await this.request({method:"resources/read",params:t},r)}async listServerResources(t,r){return this._assertInitialized("listServerResources"),await this.request({method:"resources/list",params:t},r)}async createSamplingMessage(t,r){return this._assertInitialized("createSamplingMessage"),await this.request({method:"sampling/createMessage",params:t},r)}sendMessage(t,r){return this._assertInitialized("sendMessage"),this.request({method:"ui/message",params:t},KP,r)}sendLog(t){return this.notification({method:"notifications/message",params:t})}updateModelContext(t,r){return this._assertInitialized("updateModelContext"),this.request({method:"ui/update-model-context",params:t},Xn,r)}async setViewState(t,r){if(this._assertInitialized("setViewState"),!this._hostCapabilities?.viewState)throw Error("Host does not support saving view state (required for ui/set-view-state)");if(this._hostCapabilities.viewState.readOnly)throw Error("View state is read-only");let o=++this._viewStateSaves,n=JSON.parse(JSON.stringify(t)),i=await this.request({method:"ui/set-view-state",params:{state:n}},tE,r);return o<this._lastStoredViewStateSave||(this._lastStoredViewStateSave=o,this._hostContext={...this._hostContext,viewState:n}),i}openLink(t,r){return this._assertInitialized("openLink"),this.request({method:"ui/open-link",params:t},JP,r)}sendOpenLink=this.openLink;downloadFile(t,r){return this._assertInitialized("downloadFile"),this.request({method:"ui/download-file",params:t},QP,r)}requestTeardown(t={}){return this.notification({method:"ui/notifications/request-teardown",params:t})}requestDisplayMode(t,r){return this._assertInitialized("requestDisplayMode"),this.request({method:"ui/request-display-mode",params:t},aE,r)}sendSizeChanged(t){return this.notification({method:"ui/notifications/size-changed",params:t})}setupSizeChangedNotifications(){let t=!1,r=0,o=0,n=()=>{t||(t=!0,requestAnimationFrame(()=>{t=!1;let a=document.documentElement,s=a.style.height;a.style.height="max-content";let c=Math.ceil(a.getBoundingClientRect().height);a.style.height=s;let l=Math.ceil(window.innerWidth);(l!==r||c!==o)&&(r=l,o=c,this.sendSizeChanged({width:l,height:c}))}))};n();let i=new ResizeObserver(n);return i.observe(document.documentElement),i.observe(document.body),()=>i.disconnect()}async connect(t=new Zv(window.parent,window.parent),r){if(this.transport)throw Error("App is already connected. Call close() before connecting again.");if(this._initializedSent=!1,this.options?.webMcpBridge!==!1&&(this._toolHandlersInitialized||!(this.oncalltool||this.onlisttools))){let o=Sd();(o?await Dv(o).catch(()=>[]):[]).some(n=>Uv(n))&&(this._appCapabilities.tools||this.registerAppCapabilities({tools:{listChanged:!0}}),this.ensureToolHandlersInitialized())}try{await super.connect(t);let o=await this.request({method:"ui/initialize",params:{appCapabilities:this._appCapabilities,appInfo:this._appInfo,protocolVersion:jP}},dE,r);if(o===void 0)throw Error(`Server sent invalid initialize result: ${o}`);this._hostCapabilities=o.hostCapabilities,this._hostInfo=o.hostInfo,this._hostContext=o.hostContext,await this.notification({method:"ui/notifications/initialized"}),this._initializedSent=!0,this.watchWebMcpToolChanges();for(let n of Object.keys(this._registeredTools))this.syncWebMcpMirror(n);this.options?.autoResize&&this.setupSizeChangedNotifications()}catch(o){throw this.close(),o}}}});var _w=x(()=>{ml();ml()});var zE=ww(()=>{bw();_w();
 var yd=[
-  {id:"orchestrator",label:"Orchestrator",x:24,y:128},
-  {id:"foundation",label:"Phase 0: Hotspots",x:244,y:128},
-  {id:"worker_1",label:"Worker 1",x:472,y:20},
-  {id:"worker_2",label:"Worker 2",x:472,y:128},
-  {id:"worker_3",label:"Worker 3",x:472,y:236},
-  {id:"verifier",label:"Verifier (Read-Only)",x:716,y:68},
-  {id:"tester",label:"Tester (Holdouts)",x:716,y:192},
-  {id:"evaluator",label:"2-Stage Evaluator",x:954,y:128},
-  {id:"merge_gate",label:"Human Merge Gate",x:1184,y:128}
+  {id:"orchestrator",stage:"STAGE 1",label:"1. Spec & Slice Plan",role:"Writes spec & file boundaries",x:20,y:122},
+  {id:"foundation",stage:"STAGE 2",label:"2. Shared Foundation",role:"Schemas, deps & core interfaces",x:246,y:122},
+  {id:"worker_1",stage:"STAGE 3A",label:"3A. Feature Slice 1",role:"Isolated worker branch w1",x:476,y:14},
+  {id:"worker_2",stage:"STAGE 3B",label:"3B. Feature Slice 2",role:"Isolated worker branch w2",x:476,y:122},
+  {id:"worker_3",stage:"STAGE 3C",label:"3C. Feature Slice 3",role:"Isolated worker branch w3",x:476,y:230},
+  {id:"staging_merge",stage:"STAGE 4",label:"4. Staging Merge",role:"Combines slice branches (--no-ff)",x:708,y:122},
+  {id:"verifier",stage:"STAGE 5A",label:"5A. Build, Lint & Security",role:"Compile, lint & boundary audit",x:938,y:64},
+  {id:"tester",stage:"STAGE 5B",label:"5B. Unit, Holdout & UI Tests",role:"Unit, blind UAT & visual UI",x:938,y:184},
+  {id:"evaluator",stage:"STAGE 6",label:"6. Spec & Code Review",role:"Stage 1: Spec · Stage 2: Quality",x:1172,y:122},
+  {id:"merge_gate",stage:"STAGE 7",label:"7. Human Merge Gate",role:"Approve staging \u2192 main",x:1402,y:122},
+  {id:"trunk_check",stage:"STAGE 8",label:"8. Main Trunk Check",role:"Post-merge smoke & Done",x:1630,y:122}
 ],
 fE=[
-  ["orchestrator","foundation"],["foundation","worker_1"],["foundation","worker_2"],["foundation","worker_3"],
-  ["worker_1","verifier"],["worker_2","verifier"],["worker_3","verifier"],
-  ["worker_1","tester"],["worker_2","tester"],["worker_3","tester"],
-  ["verifier","evaluator"],["tester","evaluator"],["evaluator","merge_gate"]
+  ["orchestrator","foundation"],
+  ["foundation","worker_1"],["foundation","worker_2"],["foundation","worker_3"],
+  ["worker_1","staging_merge"],["worker_2","staging_merge"],["worker_3","staging_merge"],
+  ["staging_merge","verifier"],["staging_merge","tester"],
+  ["verifier","evaluator"],["tester","evaluator"],
+  ["evaluator","merge_gate"],["merge_gate","trunk_check"]
 ],
 KB_COLS=[
   {id:"BACKLOG",label:"Backlog",color:"#8b949e"},
-  {id:"SPRINT_READY",label:"Sprint Ready",color:"#58a6ff"},
-  {id:"IN_PROGRESS",label:"In Progress",color:"#388bfd"},
-  {id:"QA_GATES",label:"QA & Holdouts",color:"#a371f7"},
-  {id:"REVIEW",label:"2-Stage Review",color:"#d29922"},
-  {id:"MERGE_GATE",label:"Merge Gate",color:"#db6d28"},
-  {id:"DONE",label:"Done (main)",color:"#3fb950"}
+  {id:"SPRINT_READY",label:"1\u20132. Spec Ready",color:"#58a6ff"},
+  {id:"IN_PROGRESS",label:"3\u20134. Building Slices",color:"#388bfd"},
+  {id:"QA_GATES",label:"5. Build & Tests",color:"#a371f7"},
+  {id:"REVIEW",label:"6. Spec & Code Review",color:"#d29922"},
+  {id:"MERGE_GATE",label:"7. Human Merge Gate",color:"#db6d28"},
+  {id:"DONE",label:"8. Shipped (main)",color:"#3fb950"}
 ],
-yw=188,Jv=88,
+yw=194,Jv=90,
 Fe={
   workspace:"",workspaces:[],
   state:{project:"Software Factory",sprint_id:"001",feature_title:"Idle \u2014 Waiting for sprint",gear:"FACTORY",phase:"IDLE",retry_count:0,max_retries:2,staging_branch:"factory/001-staging",base_branch:"main",nodes:{}},
@@ -447,14 +467,94 @@ viewMode="kanban",userChoseView=!1,sprintFilter="ALL",selectedStoryId="",
 gE=pa.object({isError:pa.boolean().optional()}).passthrough();
 
 function H(e){return String(e??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
-function La(e){let t=(e||"IDLE").toUpperCase();return t==="LIVE"?"st-live":t==="PASS"?"st-pass":t==="FAIL"?"st-fail":t==="READY"?"st-ready":t==="PENDING"?"st-pending":"st-idle"}
+function La(e){let t=(e||"IDLE").toUpperCase();return t==="LIVE"?"st-live":t==="PASS"?"st-pass":t==="FAIL"?"st-fail":t==="READY"?"st-ready":t==="PENDING"?"st-pending":t==="SKIPPED"?"st-skipped":"st-idle"}
+
+function normalizeClientState(e){
+  let raw=e&&typeof e==="object"?e:{},
+      st=raw.state&&typeof raw.state==="object"?raw.state:{},
+      nodes={...(st.nodes||{})},
+      phase=String(st.phase||"IDLE").toUpperCase(),
+      stagingBranch=st.staging_branch||"factory/001-staging",
+      baseBranch=st.base_branch||"main";
+  if(!nodes.staging_merge){
+    let vSt=String(nodes.verifier?.status||"IDLE").toUpperCase(),
+        tSt=String(nodes.tester?.status||"IDLE").toUpperCase(),
+        wStatuses=["worker_1","worker_2","worker_3"].map(k=>String(nodes[k]?.status||"IDLE").toUpperCase()),
+        activeWorkers=wStatuses.filter(s=>s!=="IDLE"&&s!=="SKIPPED"),
+        smStatus="IDLE";
+    if(phase==="INTEGRATION")smStatus="LIVE";
+    else if(["LIVE","PASS","FAIL"].includes(vSt)||["LIVE","PASS","FAIL"].includes(tSt)||["VERIFY_AND_TEST","EVALUATION","READY_FOR_MERGE","READY_FOR_HUMAN_MERGE","REWORK","POST_MERGE_REGRESSION","TRUNK_CHECK","MERGED","DONE","COMPLETED"].includes(phase))smStatus="PASS";
+    else if(activeWorkers.length>0&&activeWorkers.every(s=>s==="PASS"))smStatus="PASS";
+    nodes.staging_merge={
+      status:smStatus,
+      model:"Git --no-ff",
+      branch:stagingBranch,
+      summary:smStatus==="PASS"?"Merged slice branches (--no-ff)":smStatus==="LIVE"?"Merging slice branches into staging":"Awaiting worker slices"
+    };
+  }
+  if(!["IDLE","PLANNING","FOUNDATION","WORKERS"].includes(phase)){
+    for(let wk of ["worker_1","worker_2","worker_3"]){
+      let w=nodes[wk];
+      if(w&&String(w.status||"IDLE").toUpperCase()==="IDLE"&&!String(w.branch||"").trim()&&!(Array.isArray(w.files_changed)&&w.files_changed.length)){
+        nodes[wk]={...w,status:"SKIPPED",summary:w.summary||"Not needed in this sprint"};
+      }
+    }
+  }
+  if(!nodes.trunk_check){
+    let mgSt=String(nodes.merge_gate?.status||"IDLE").toUpperCase(),
+        tcStatus="IDLE";
+    if(phase==="POST_MERGE_REGRESSION"||phase==="TRUNK_CHECK")tcStatus="LIVE";
+    else if(["MERGED","DONE","COMPLETED"].includes(phase)||mgSt==="PASS")tcStatus="PASS";
+    nodes.trunk_check={
+      status:tcStatus,
+      model:"Hydrogen (High)",
+      branch:baseBranch,
+      summary:tcStatus==="PASS"?"Verified on main \u2014 Sprint Done":tcStatus==="LIVE"?"Running post-merge regression on main":"Post-merge smoke test & mark Done",
+      checks:[]
+    };
+  }
+  for(let spec of yd){
+    if(!nodes[spec.id])nodes[spec.id]={status:"IDLE"};
+  }
+  return{
+    ...raw,
+    state:{
+      ...st,
+      phase:st.phase||"IDLE",
+      retry_count:st.retry_count??0,
+      max_retries:st.max_retries??2,
+      staging_branch:stagingBranch,
+      base_branch:baseBranch,
+      nodes
+    }
+  };
+}
+
+function formatNodeTitle(s,c){
+  let raw=String((c&&c.title)||"").trim();
+  if(/^worker_[1-3]$/.test(s.id)){
+    let prefix=s.label.split(".")[0]+".";
+    if(!raw)return s.label;
+    let cleaned=raw
+      .replace(/^Worker\s*[1-3]\s*[:\-–—]?\s*/i,"")
+      .replace(/^3[ABC]\.\s*/i,"")
+      .trim();
+    return cleaned?`${prefix} ${cleaned}`:s.label;
+  }
+  if(!raw)return s.label;
+  if(/^\d+[ABC]?\.\s/.test(raw))return raw;
+  let numPrefix=s.label.match(/^(\d+[ABC]?\.)\s*/);
+  return numPrefix&&raw!==s.label?`${numPrefix[1]} ${raw}`:s.label;
+}
 
 function deriveDemoStoryCol(st,phase,nodes){
   if(st.sprint_id!=="001")return{column:st.status==="DONE"?"DONE":"BACKLOG",live_active:!1,rework:!1};
-  if(phase==="MERGED")return{column:"DONE",live_active:!1,rework:!1};
+  if(phase==="MERGED"||phase==="DONE")return{column:"DONE",live_active:!1,rework:!1};
+  if(phase==="POST_MERGE_REGRESSION")return{column:"MERGE_GATE",live_active:!0,rework:!1};
   if(phase==="READY_FOR_MERGE")return{column:"MERGE_GATE",live_active:!1,rework:!1};
   if(phase==="EVALUATION")return{column:"REVIEW",live_active:!0,rework:!1};
   if(phase==="VERIFY_AND_TEST")return{column:"QA_GATES",live_active:!0,rework:!1};
+  if(phase==="INTEGRATION")return{column:"IN_PROGRESS",live_active:!0,rework:!1};
   let nd=nodes[st.node]||{};
   if(nd.status==="PASS")return{column:"QA_GATES",live_active:!1,rework:!1};
   if(nd.status==="LIVE")return{column:"IN_PROGRESS",live_active:!0,rework:!1};
@@ -462,30 +562,36 @@ function deriveDemoStoryCol(st,phase,nodes){
 }
 
 function vE(e){
-  let t=["PLANNING","FOUNDATION","WORKERS","VERIFY_AND_TEST","EVALUATION","READY_FOR_MERGE","MERGED"],
-      r=t[e%t.length],
+  let t=["PLANNING","FOUNDATION","WORKERS","INTEGRATION","VERIFY_AND_TEST","EVALUATION","READY_FOR_MERGE","POST_MERGE_REGRESSION","DONE"],
+      idx=e%t.length,
+      r=t[idx],
       o=r==="PLANNING"?"LIVE":"PASS",
       n=r==="PLANNING"?"IDLE":r==="FOUNDATION"?"LIVE":"PASS",
-      i=r==="PLANNING"||r==="FOUNDATION"?"IDLE":r==="WORKERS"?"LIVE":"PASS",
-      a=r==="VERIFY_AND_TEST"?"LIVE":r==="EVALUATION"||r==="READY_FOR_MERGE"||r==="MERGED"?"PASS":"IDLE",
-      s=r==="EVALUATION"?"LIVE":r==="READY_FOR_MERGE"||r==="MERGED"?"PASS":"IDLE",
-      c=r==="READY_FOR_MERGE"?"READY":r==="MERGED"?"PASS":"IDLE",
+      wSt=idx<2?"IDLE":r==="WORKERS"?"LIVE":"PASS",
+      w3St=idx<2?"IDLE":"SKIPPED",
+      smSt=idx<3?"IDLE":r==="INTEGRATION"?"LIVE":"PASS",
+      qaSt=idx<4?"IDLE":r==="VERIFY_AND_TEST"?"LIVE":"PASS",
+      evSt=idx<5?"IDLE":r==="EVALUATION"?"LIVE":"PASS",
+      mgSt=idx<6?"IDLE":r==="READY_FOR_MERGE"?"READY":"PASS",
+      tcSt=idx<7?"IDLE":r==="POST_MERGE_REGRESSION"?"LIVE":"PASS",
       nodes={
         orchestrator:{status:o,model:"Carbon (Main)",branch:"main",summary:"Partitioned spec into disjoint worker slices",owned_paths:[".factory/specs/001.md"],files_changed:[".factory/specs/001.md"]},
         foundation:{status:n,model:"Hydrogen (High)",branch:"factory/001-staging",summary:"Locked Gradle scaffold, Room v1 entities & network guardrail",owned_paths:["build.gradle.kts","core/model/*","core/db/*"],files_changed:n==="PASS"?["app/build.gradle.kts","core/db/AppDatabase.kt"]:[]},
-        worker_1:{status:i,model:"Hydrogen (High)",title:"Worker 1: SQLCipher DB",branch:"factory/001-w1-encrypted-db",summary:"SQLCipher Room + Keystore key + Biometric gate",owned_paths:["core/security/*"],files_changed:i==="IDLE"?[]:["core/security/DatabaseKeyManager.kt","test/KeyManagerTest.kt"],diff_stat:"2 files changed, 148 insertions(+)"},
-        worker_2:{status:i,model:"Hydrogen (High)",title:"Worker 2: Diagnostics",branch:"factory/001-w2-diagnostics",summary:"PII-scrubbed ring buffer + SAF Zip & Email exporter",owned_paths:["core/diagnostics/*"],files_changed:i==="IDLE"?[]:["core/diagnostics/DiagnosticsLogger.kt","core/diagnostics/PiiScrubber.kt"],diff_stat:"2 files changed, 164 insertions(+)"},
-        worker_3:{status:i,model:"Hydrogen (High)",title:"Worker 3: UI & Pop-ups",branch:"factory/001-w3-ui-shell",summary:"Material 3 shell & OperationTransparencyDialog",owned_paths:["ui/shell/*","ui/common/*"],files_changed:i==="IDLE"?[]:["ui/common/OperationTransparencyDialog.kt"],diff_stat:"1 file changed, 122 insertions(+)"},
-        verifier:{status:a,model:"Hydrogen (Med)",branch:"factory/001-staging",summary:a==="PASS"?"Write-set clean, build/lint green, guardrails OK":"Awaiting integration",checks:a==="PASS"?["Write-set audit: PASS","assembleDebug & lintDebug: PASS","No PII logging: PASS","Scoped network quarantine: PASS"]:[]},
-        tester:{status:a,model:"Hydrogen (High)",branch:"factory/001-staging",summary:a==="PASS"?"All unit tests & holdouts passed":"Awaiting integration",unit_passed:a==="PASS"?28:0,unit_total:28,holdout_passed:a==="PASS"?16:0,holdout_total:16,checks:a==="PASS"?["Unit suite: 28/28","Blind holdouts: 16/16"]:[]},
-        evaluator:{status:s,model:"Inherit (Carbon)",branch:"factory/001-staging",summary:s==="PASS"?"Stage 1 Spec & Stage 2 Quality APPROVED":"Waiting for QA gates",stage1_spec:s==="PASS"?!0:null,stage2_quality:s==="PASS"?!0:null,checks:s==="PASS"?["Stage 1 Spec Compliance: PASS","Stage 2 Code Quality: PASS"]:[]},
-        merge_gate:{status:c,model:"Human Gate",branch:"factory/001-staging",summary:c==="READY"?"Verified on staging. Ready for human merge to main.":c==="PASS"?"Merged to main!":"Waiting for Evaluator approval"}
+        worker_1:{status:wSt,model:"Hydrogen (High)",title:"Worker 1: SQLCipher DB",branch:"factory/001-w1-encrypted-db",summary:"SQLCipher Room + Keystore key + Biometric gate",owned_paths:["core/security/*"],files_changed:wSt==="IDLE"?[]:["core/security/DatabaseKeyManager.kt","test/KeyManagerTest.kt"],diff_stat:"2 files changed, 148 insertions(+)"},
+        worker_2:{status:wSt,model:"Hydrogen (High)",title:"Worker 2: Diagnostics",branch:"factory/001-w2-diagnostics",summary:"PII-scrubbed ring buffer + SAF Zip & Email exporter",owned_paths:["core/diagnostics/*"],files_changed:wSt==="IDLE"?[]:["core/diagnostics/DiagnosticsLogger.kt","core/diagnostics/PiiScrubber.kt"],diff_stat:"2 files changed, 164 insertions(+)"},
+        worker_3:{status:w3St,model:"Hydrogen (High)",title:"Worker 3: Optional Slice",branch:"",summary:w3St==="SKIPPED"?"Skipped \u2014 2-slice sprint":"Awaiting spec",owned_paths:[],files_changed:[],diff_stat:""},
+        staging_merge:{status:smSt,model:"Orchestrator",branch:"factory/001-staging",summary:smSt==="PASS"?"Merged w1 & w2 (--no-ff) into staging":smSt==="LIVE"?"Merging worker slices into staging":"Waiting for worker slices"},
+        verifier:{status:qaSt,model:"Hydrogen (Med)",branch:"factory/001-staging",summary:qaSt==="PASS"?"Write-set clean, build/lint green, guardrails OK":qaSt==="LIVE"?"Auditing write-set & build":"Awaiting staging merge",checks:qaSt==="PASS"?["Write-set audit: PASS","assembleDebug & lintDebug: PASS","No PII logging: PASS","Scoped network quarantine: PASS"]:[]},
+        tester:{status:qaSt,model:"Hydrogen (High)",branch:"factory/001-staging",summary:qaSt==="PASS"?"All unit tests, holdouts & UI checks passed":qaSt==="LIVE"?"Running unit & blind holdout suite":"Awaiting staging merge",unit_passed:qaSt==="PASS"?28:0,unit_total:28,holdout_passed:qaSt==="PASS"?16:0,holdout_total:16,checks:qaSt==="PASS"?["Unit suite: 28/28","Blind holdouts: 16/16","Visual UI check: PASS"]:[]},
+        evaluator:{status:evSt,model:"Carbon (Medium)",branch:"factory/001-staging",summary:evSt==="PASS"?"Stage 1 Spec & Stage 2 Quality APPROVED":evSt==="LIVE"?"Reviewing spec compliance & quality":"Waiting for QA gates",stage1_spec:evSt==="PASS"?!0:null,stage2_quality:evSt==="PASS"?!0:null,checks:evSt==="PASS"?["Stage 1 Spec Compliance: PASS","Stage 2 Code Quality: PASS"]:[],non_blocking_notes:evSt==="PASS"?["Consider extracting PiiScrubber regex constants to companion object"]:[]},
+        merge_gate:{status:mgSt,model:"Human Gate",branch:"factory/001-staging",summary:mgSt==="READY"?"Verified on staging. Ready for human merge to main.":mgSt==="PASS"?"Approved & merged to main!":"Waiting for Evaluator approval"},
+        trunk_check:{status:tcSt,model:"Tester (Smoke)",branch:"main",summary:tcSt==="PASS"?"Post-merge main trunk smoke suite green":tcSt==="LIVE"?"Running Stage 8 smoke tests on main":"Waiting for merge to main",checks:tcSt==="PASS"?["Post-merge build: PASS","Trunk smoke tests: PASS"]:[]}
       },
       baseStories=(Fe.backlog&&Fe.backlog.stories&&Fe.backlog.stories.length)?Fe.backlog.stories:[
         {id:"EXP-01",sprint_id:"001",node:"foundation",title:"Gradle Scaffold & Room Schema",points:3,tag:"Foundation",branch:"factory/001-staging",status:"SPRINT_READY",acceptance_criteria:["Compiles cleanly"]},
         {id:"EXP-02",sprint_id:"001",node:"worker_1",title:"SQLCipher Encrypted Room DB & Biometrics",points:5,tag:"Security & DB",branch:"factory/001-w1-encrypted-db",status:"SPRINT_READY",acceptance_criteria:["Keystore AES-256 key"]},
         {id:"EXP-03",sprint_id:"001",node:"worker_2",title:"3-Part Diagnostics Logger & PII Scrubber",points:5,tag:"Diagnostics",branch:"factory/001-w2-diagnostics",status:"SPRINT_READY",acceptance_criteria:["Scrubs digits & PANs"]},
-        {id:"EXP-04",sprint_id:"001",node:"worker_3",title:"Material 3 Shell & Transparency Pop-ups",points:5,tag:"Compose UI",branch:"factory/001-w3-ui-shell",status:"SPRINT_READY",acceptance_criteria:["Explicit download/save modals"]}
+        {id:"EXP-04",sprint_id:"001",node:"staging_merge",title:"Staging Integration & Transparency Check",points:3,tag:"Integration",branch:"factory/001-staging",status:"SPRINT_READY",acceptance_criteria:["Clean --no-ff staging merge"]}
       ],
       simStories=baseStories.map(st=>{
         let d=deriveDemoStoryCol(st,r,nodes),nd=nodes[st.node]||{};
@@ -494,28 +600,67 @@ function vE(e){
   return{
     workspace:Re||Fe.workspace||"/demo/workspace",
     workspaces:Fe.workspaces,
-    state:{project:Fe.state?.project||"ExpenseTracker",sprint_id:"001",feature_title:"Demo Simulation: Sprint 001 Live Flow",gear:"FACTORY",phase:r,retry_count:0,max_retries:2,staging_branch:"factory/001-staging",base_branch:"main",updated_at:new Date().toISOString(),nodes},
+    state:{project:Fe.state?.project||"ExpenseTracker",sprint_id:"001",feature_title:"Demo Simulation: 8-Stage Pipeline",gear:"FACTORY",phase:r,retry_count:0,max_retries:2,staging_branch:"factory/001-staging",base_branch:"main",updated_at:new Date().toISOString(),nodes},
     backlog:{sprints:Fe.backlog?.sprints||[{id:"001",title:"Sprint 001"}],stories:simStories,updated_at:new Date().toISOString()},
     recent_events:[
       {ts:"21:55:01Z",node:"orchestrator",branch:"main",tool:"write_file",target:".factory/specs/001-foundation.md",status:"OK"},
       {ts:"21:55:15Z",node:"worker_1",branch:"factory/001-w1-encrypted-db",tool:"run_command",target:"./gradlew testDebugUnitTest",status:"OK"},
       {ts:"21:55:22Z",node:"worker_2",branch:"factory/001-w2-diagnostics",tool:"write_file",target:"PiiScrubber.kt",status:"OK"},
-      {ts:"21:55:40Z",node:"verifier",branch:"factory/001-staging",tool:"run_command",target:"write-set & network quarantine check",status:a==="IDLE"?"RUN":"OK"}
+      {ts:"21:55:40Z",node:"verifier",branch:"factory/001-staging",tool:"run_command",target:"write-set & network quarantine check",status:qaSt==="IDLE"?"RUN":"OK"}
     ],
-    git_branches:["factory/001-staging","factory/001-w1-encrypted-db","factory/001-w2-diagnostics","factory/001-w3-ui-shell"],
-    branch_diff:{branch:"factory/001-staging",base:"main",log_oneline:"a1b2c3d merge: factory/001-w3-ui-shell\n7f8e9d0 merge: factory/001-w2-diagnostics\n1122334 feat(foundation): room contracts",diff_stat:"5 files changed, 434 insertions(+)",files:["core/security/DatabaseKeyManager.kt","core/diagnostics/PiiScrubber.kt","ui/common/OperationTransparencyDialog.kt"],unified_diff:"--- a/core/diagnostics/PiiScrubber.kt\n+++ b/core/diagnostics/PiiScrubber.kt\n@@ -1,0 +1,6 @@\n+// Demo simulated diff\n+object PiiScrubber { fun scrub(raw: String): String = ... }"}
+    git_branches:["factory/001-staging","factory/001-w1-encrypted-db","factory/001-w2-diagnostics"],
+    branch_diff:{branch:"factory/001-staging",base:"main",log_oneline:"a1b2c3d merge: factory/001-w2-diagnostics\n7f8e9d0 merge: factory/001-w1-encrypted-db\n1122334 feat(foundation): room contracts",diff_stat:"4 files changed, 312 insertions(+)",files:["core/security/DatabaseKeyManager.kt","core/diagnostics/PiiScrubber.kt"],unified_diff:"--- a/core/diagnostics/PiiScrubber.kt\n+++ b/core/diagnostics/PiiScrubber.kt\n@@ -1,0 +1,6 @@\n+// Demo simulated diff\n+object PiiScrubber { fun scrub(raw: String): String = ... }"}
   };
 }
 
-function Wv(){return _t?vE(Kv):Fe}
+function Wv(){return normalizeClientState(_t?vE(Kv):Fe)}
+
+function globMatches(pattern,filePath){
+  let fp=String(filePath||"").replace(/\\/g,"/").replace(/^\.\//,"").replace(/^\/+/,""),
+      pat=String(pattern||"").trim().replace(/\\/g,"/").replace(/^\.\//,"").replace(/^\/+/,"");
+  if(!pat||!fp)return !1;
+  if(pat.endsWith("/**")){
+    let prefix=pat.slice(0,-3).replace(/\/+$/,"");
+    if(!prefix)return !0;
+    if(!/[*?]/.test(prefix))return fp.startsWith(prefix+"/");
+  }
+  if(!/[*?]/.test(pat)){
+    let clean=pat.replace(/\/+$/,"");
+    return fp===clean||fp.startsWith(clean+"/");
+  }
+  let rx="^",idx=0;
+  while(idx<pat.length){
+    if(pat.slice(idx,idx+3)==="**/"){
+      rx+="(?:.+/)?";
+      idx+=3;
+    }else if(pat.slice(idx,idx+3)==="/**"&&idx+3===pat.length){
+      rx+="/.+";
+      idx+=3;
+    }else if(pat.slice(idx,idx+2)==="**"){
+      rx+=".*";
+      idx+=2;
+    }else if(pat[idx]==="*"){
+      rx+="[^/]*";
+      idx+=1;
+    }else if(pat[idx]==="?"){
+      rx+="[^/]";
+      idx+=1;
+    }else{
+      rx+=pat[idx].replace(/[.+^${}()|[\]\\]/g,"\\$&");
+      idx+=1;
+    }
+  }
+  rx+="$";
+  return new RegExp(rx).test(fp);
+}
 
 function SE(e){
-  let t=e.owned_paths||[],r=e.files_changed||[];
+  if(e&&e.boundary_ok!==void 0){
+    return{ok:Boolean(e.boundary_ok),violations:Array.isArray(e.boundary_violations)?e.boundary_violations:[]};
+  }
+  let t=(e&&e.owned_paths)||[],r=(e&&e.files_changed)||[];
   if(!t.length||!r.length)return{ok:!0,violations:[]};
-  let o=r.filter(n=>!t.some(i=>{
-    let a=i.replace(/\*+$/,"").replace(/\/+$/,"");
-    return a===""||n===i||i.includes("**")||n.startsWith(a+"/")||n.startsWith(a);
-  }));
+  let o=r.filter(n=>!t.some(i=>globMatches(i,n)));
   return{ok:o.length===0,violations:o};
 }
 
@@ -568,7 +713,7 @@ function renderKanban(e){
         ${cards.length?cards.map(st=>{
           let isSel=selectedStoryId===st.id,
               cls=["kb-card",isSel?"selected":"",st.live_active?"live":"",st.rework?"rework":"",(st.column==="DONE")?"done":""].filter(Boolean).join(" "),
-              nodeLbl=st.node==="foundation"?"P0":st.node==="worker_1"?"W1":st.node==="worker_2"?"W2":st.node==="worker_3"?"W3":st.node||"";
+              nodeLbl=({orchestrator:"S1",foundation:"S2",worker_1:"3A",worker_2:"3B",worker_3:"3C",staging_merge:"S4",verifier:"5A",tester:"5B",evaluator:"S6",merge_gate:"S7",trunk_check:"S8"})[st.node]||st.node||"";
           return `<button type="button" class="${cls}" data-story-id="${H(st.id)}">
             <div class="kb-top">
               <span class="kb-id">${H(st.id)}</span>
@@ -610,21 +755,41 @@ function bE(e){
   let t=e.state.nodes||{},r=document.getElementById("dag-wires"),o=document.getElementById("dag-nodes");
   if(!r||!o)return;
   let n={};for(let s of yd)n[s.id]={x:s.x,y:s.y};
-  let i="";
+  let retryCount=Number(e.state.retry_count??0),
+      maxRetries=Number(e.state.max_retries??2),
+      phase=String(e.state.phase||"IDLE").toUpperCase(),
+      isRework=phase==="REWORK",
+      isWarn=retryCount>0&&!isRework,
+      rwCls=isRework?"wire-rework-live":isWarn?"wire-rework-warn":"wire-rework-muted",
+      rwArrow=isRework||isWarn?"url(#rework-arrow-warn)":"url(#rework-arrow-muted)",
+      rwPillCls=(isRework||isWarn)?"warn":"",
+      rwLabel=`\u27F2 Rework Loop (Retries: ${retryCount} / ${maxRetries} \u2014 warm slice or staging fix)`,
+      i=`<defs>
+        <marker id="rework-arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--bd0)" fill-opacity="0.7" />
+        </marker>
+        <marker id="rework-arrow-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--warn)" />
+        </marker>
+      </defs>`;
   for(let[s,c]of fE){
     let l=n[s],d=n[c];if(!l||!d)continue;
-    let h=l.x+yw,g=l.y+Jv/2,p=d.x,v=d.y+Jv/2,_=Math.max(40,(p-h)*.55),
+    let h=l.x+yw,g=l.y+Jv/2,p=d.x,v=d.y+Jv/2,_=Math.max(32,(p-h)*.55),
         y=`M ${h} ${g} C ${h+_} ${g}, ${p-_} ${v}, ${p} ${v}`,
         I=(t[s]?.status||"IDLE").toUpperCase(),R=(t[c]?.status||"IDLE").toUpperCase(),E="wire-idle";
-    R==="FAIL"||I==="FAIL"?E="wire-fail":R==="LIVE"||I==="PASS"&&R==="PENDING"?E="wire-live":I==="PASS"&&(R==="PASS"||R==="READY")&&(E="wire-pass");
+    I==="SKIPPED"||R==="SKIPPED"?E="wire-skipped":R==="FAIL"||I==="FAIL"?E="wire-fail":R==="LIVE"||I==="PASS"&&R==="PENDING"?E="wire-live":I==="PASS"&&(R==="PASS"||R==="READY")&&(E="wire-pass");
     i+=`<path d="${y}" class="wire ${E}" />`;
   }
+  i+=`<path d="M 1269 212 Q 1269 348 1190 348 L 830 348 Q 750 348 750 218" class="${rwCls}" marker-end="${rwArrow}" />`;
+  i+=`<rect x="815" y="336" width="390" height="22" rx="11" class="rework-pill-bg ${rwPillCls}" />`;
+  i+=`<text x="1010" y="350" text-anchor="middle" class="rework-pill-text ${rwPillCls}">${H(rwLabel)}</text>`;
   r.innerHTML=i;
   let a="";
   for(let s of yd){
-    let c=t[s.id]||{},l=(c.status||"IDLE").toUpperCase(),d=bi===s.id,h=c.title||s.label,g=c.model||"\u2014",p=c.branch||"\u2014",v=(c.files_changed||[]).length,_=c.summary||(l==="IDLE"?"Idle":"");
+    let c=t[s.id]||{},l=(c.status||"IDLE").toUpperCase(),d=bi===s.id,h=formatNodeTitle(s,c),g=c.model||"\u2014",p=c.branch||"\u2014",v=(c.files_changed||[]).length,_=c.summary||(l==="IDLE"?"Idle":l==="SKIPPED"?"Skipped":"");
     a+=`<button type="button" class="dag-node ${La(l)} ${d?"selected":""}" style="left:${s.x}px;top:${s.y}px;width:${yw}px;height:${Jv}px" data-node-id="${s.id}">
       <div class="node-top"><span class="node-title" title="${H(h)}">${H(h)}</span><span class="status-pill ${La(l)}">${H(l)}</span></div>
+      <div class="node-role" title="${H(s.role)}">${H(s.role)}</div>
       <div class="node-pills"><span class="pill model-pill" title="${H(g)}">${H(g)}</span><span class="pill branch-pill" title="${H(p)}">${H(p)}</span></div>
       <div class="node-foot"><span class="node-summary" title="${H(_)}">${H(_)}</span><span class="node-files">${v?`${v}f`:""}</span></div>
     </button>`;
@@ -650,7 +815,7 @@ function Gv(e){
       r=e.state.nodes?.[bi]||{},
       o=document.getElementById("inspector-node-title");
   if(o){
-    o.textContent=(Ua==="story"&&selStory)?`${selStory.id}: ${selStory.title} (${selStory.column||selStory.status})`:`${r.title||t.label} (${r.branch||"no branch"})`;
+    o.textContent=(Ua==="story"&&selStory)?`${selStory.id}: ${selStory.title} (${selStory.column||selStory.status})`:`${formatNodeTitle(t,r)} (${r.branch||"no branch"})`;
   }
   document.querySelectorAll(".tab-btn").forEach(p=>{p.classList.toggle("active",p.dataset.tab===Ua)});
   let n=document.getElementById("inspector-body");
@@ -755,40 +920,61 @@ function Gv(e){
     return;
   }
 
-  let i=e.state.nodes||{},a=i.verifier||{},s=i.tester||{},c=i.evaluator||{},l=i.merge_gate||{},
-      d=(l.status||"").toUpperCase()==="READY"||e.state.phase==="READY_FOR_MERGE",
-      h=`git checkout ${e.state.base_branch||"main"} && git merge --no-ff ${e.state.staging_branch||"factory/001-staging"}`;
-  n.innerHTML=`<div class="grid-3">
+  let i=e.state.nodes||{},a=i.verifier||{},s=i.tester||{},c=i.evaluator||{},l=i.merge_gate||{},tc=i.trunk_check||{},
+      baseBranch=e.state.base_branch||"main",
+      stagingBranch=e.state.staging_branch||"factory/001-staging",
+      d=(l.status||"").toUpperCase()==="READY"||e.state.phase==="READY_FOR_MERGE"||e.state.phase==="READY_FOR_HUMAN_MERGE",
+      hasStaging=Boolean(e.state.staging_branch),
+      canMessageChat=Boolean(Ye&&Ye.getHostCapabilities()?.message),
+      btnLabel=canMessageChat?"Send Merge Approval to Chat":"Copy Merge Command",
+      btnDisabled=canMessageChat?!d:!(hasStaging||d),
+      nbNotes=Array.isArray(c.non_blocking_notes)?c.non_blocking_notes:(c.non_blocking_notes?[String(c.non_blocking_notes)]:[]),
+      h=`git checkout ${baseBranch} && git merge --no-ff ${stagingBranch}`;
+  n.innerHTML=`<div class="grid-4">
     <div class="panel">
-      <div class="panel-hd">Verifier (Read-Only) \u2014 <span class="${La(a.status)}">${H(a.status||"IDLE")}</span></div>
+      <div class="panel-hd">5A. Build, Lint &amp; Security \u2014 <span class="${La(a.status)}">${H(a.status||"IDLE")}</span></div>
       <div class="muted">${H(a.summary||"Pending")}</div>
       <ul class="check-list">${(a.checks||[]).map(p=>`<li>${H(p)}</li>`).join("")||'<li class="muted">No checks yet</li>'}</ul>
     </div>
     <div class="panel">
-      <div class="panel-hd">Tester & Holdouts \u2014 <span class="${La(s.status)}">${H(s.status||"IDLE")}</span></div>
+      <div class="panel-hd">5B. Unit, Holdout &amp; UI Tests \u2014 <span class="${La(s.status)}">${H(s.status||"IDLE")}</span></div>
       <div class="kv"><span>Unit Tests:</span> <strong>${s.unit_passed??0} / ${s.unit_total??0}</strong></div>
       <div class="kv"><span>Blind Holdouts:</span> <strong>${s.holdout_passed??0} / ${s.holdout_total??0}</strong></div>
       <ul class="check-list">${(s.checks||[]).map(p=>`<li>${H(p)}</li>`).join("")}</ul>
     </div>
     <div class="panel">
-      <div class="panel-hd">Two-Stage Evaluator \u2014 <span class="${La(c.status)}">${H(c.status||"IDLE")}</span></div>
+      <div class="panel-hd">6. Spec &amp; Code Review \u2014 <span class="${La(c.status)}">${H(c.status||"IDLE")}</span></div>
       <div class="kv"><span>Stage 1 (Spec):</span> <strong>${c.stage1_spec===null||c.stage1_spec===void 0?"\u2014":c.stage1_spec?"PASS":"FAIL"}</strong></div>
       <div class="kv"><span>Stage 2 (Quality):</span> <strong>${c.stage2_quality===null||c.stage2_quality===void 0?"\u2014":c.stage2_quality?"PASS":"FAIL"}</strong></div>
       <ul class="check-list">${(c.checks||[]).map(p=>`<li>${H(p)}</li>`).join("")}</ul>
+      ${nbNotes.length?`<div class="sub-hd" style="margin-top:6px">Non-blocking notes</div><ul class="check-list">${nbNotes.map(p=>`<li class="muted">${H(p)}</li>`).join("")}</ul>`:""}
+    </div>
+    <div class="panel">
+      <div class="panel-hd">8. Main Trunk Check \u2014 <span class="${La(tc.status)}">${H(tc.status||"IDLE")}</span></div>
+      <div class="muted">${H(tc.summary||"Awaiting merge to main")}</div>
+      <ul class="check-list">${(tc.checks||[]).map(p=>`<li>${H(p)}</li>`).join("")||'<li class="muted">No post-merge checks yet</li>'}</ul>
     </div>
   </div>
   <div class="merge-bar">
-    <div><strong>Option A Human Merge Gate:</strong> <span class="muted">${H(l.summary||"main remains untouched until approved.")}</span></div>
+    <div>
+      <div><strong>Option A Human Merge Gate:</strong> <span class="muted">${H(l.summary||"main remains untouched until approved.")}</span></div>
+      ${canMessageChat?"":'<div class="muted" style="font-size:10.5px;margin-top:2px">Opened outside an active chat thread \u2014 paste command or approve in chat to run Stage 8 Main Trunk Check.</div>'}
+    </div>
     <div class="merge-actions">
       <code class="merge-cmd">${H(h)}</code>
-      <button type="button" id="btn-approve-merge" class="btn-primary" ${d?"":"disabled"}>Approve Merge to ${H(e.state.base_branch||"main")}</button>
+      <button type="button" id="btn-approve-merge" class="btn-primary" ${btnDisabled?"disabled":""}>${H(btnLabel)}</button>
     </div>
   </div>`;
   let g=document.getElementById("btn-approve-merge");
   g&&g.addEventListener("click",async()=>{
-    let p=Ye?.getHostCapabilities();
-    Ye&&p?.message?await Ye.sendMessage({role:"user",content:[{type:"text",text:`Approve Merge to ${e.state.base_branch||"main"}: please run \`${h}\`.`}]})
-      :navigator.clipboard&&(await navigator.clipboard.writeText(h),g.textContent="Copied git merge cmd!",setTimeout(()=>{g.textContent=`Approve Merge to ${e.state.base_branch||"main"}`},1800));
+    let hasChat=Boolean(Ye&&Ye.getHostCapabilities()?.message);
+    if(hasChat){
+      await Ye.sendMessage({role:"user",content:[{type:"text",text:`Approve Merge to ${baseBranch}: please run \`${h}\` and execute Stage 8 Main Trunk Check.`}]});
+    }else if(navigator.clipboard){
+      await navigator.clipboard.writeText(h);
+      g.textContent="Copied git merge command!";
+      setTimeout(()=>{g.textContent="Copy Merge Command"},1800);
+    }
   });
 }
 
