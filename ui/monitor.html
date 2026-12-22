@@ -18,6 +18,16 @@
     --warn: #d29922;
     --err: #f85149;
     --live: #58a6ff;
+    --ch-fresh: #388bfd;
+    --ch-out: #3fb950;
+    --ch-cache: #6e7681;
+    --ch-dev: #388bfd;
+    --ch-test: #a371f7;
+    --ch-verify: #2ea043;
+    --ch-review: #d29922;
+    --ch-orch: #db6d28;
+    --ch-alloc: #58a6ff;
+    --ch-band: rgba(139,148,158,0.12);
     --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
     --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
@@ -29,6 +39,16 @@
       --fg0: var(--color-text-primary, #1f2328);
       --fg1: var(--color-text-secondary, #656d76);
       --bd0: var(--color-border-primary, #d0d7de);
+      --ch-fresh: #0969da;
+      --ch-out: #1a7f37;
+      --ch-cache: #8c959f;
+      --ch-dev: #0969da;
+      --ch-test: #8250df;
+      --ch-verify: #1a7f37;
+      --ch-review: #9a6700;
+      --ch-orch: #bc4c00;
+      --ch-alloc: #0969da;
+      --ch-band: rgba(31,35,40,0.06);
     }
   }
   * { box-sizing: border-box; }
@@ -77,7 +97,8 @@
     background-image: radial-gradient(var(--bd0) 1px, transparent 1px);
     background-size: 18px 18px;
   }
-  .dag-stage { position: relative; width: 1840px; height: 376px; flex: 0 0 auto; }
+  .dag-stage { position: relative; width: 1840px; min-height: 376px; flex: 0 0 auto; }
+  .dag-graph { position: relative; width: 1840px; height: 376px; flex: 0 0 auto; }
   .dag-svg { position: absolute; inset: 0; width: 1840px; height: 376px; pointer-events: none; }
   .wire { fill: none; stroke-width: 2; stroke: var(--bd0); }
   .wire-pass { stroke: var(--ok); stroke-opacity: 0.75; }
@@ -101,10 +122,11 @@
   .dag-node {
     position: absolute; text-align: left; cursor: pointer;
     background: var(--bg1); color: var(--fg0);
-    border: 1px solid var(--bd0); border-radius: 10px; padding: 7px 9px;
-    display: flex; flex-direction: column; justify-content: space-between; gap: 2px;
+    border: 1px solid var(--bd0); border-radius: 10px; padding: 5px 8px 6px;
+    display: flex; flex-direction: column; justify-content: space-between; gap: 1px;
     box-shadow: 0 2px 8px rgba(0,0,0,0.16);
     transition: border-color 0.15s, transform 0.1s;
+    overflow: hidden;
   }
   .dag-node:hover { border-color: var(--accent); }
   .dag-node.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(56,139,253,0.35); }
@@ -131,13 +153,34 @@
     color: var(--fg1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 92px;
   }
   .branch-pill { font-family: var(--mono); }
-  .node-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .node-summary { font-size: 10px; color: var(--fg1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .node-files { font-family: var(--mono); font-size: 10px; color: var(--accent); flex-shrink: 0; }
+  .node-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .node-summary { font-size: 9.5px; color: var(--fg1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .node-meta-right { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .node-files { font-family: var(--mono); font-size: 9.5px; color: var(--accent); flex-shrink: 0; }
+  .node-tok-badge {
+    font-family: var(--mono); font-size: 8.5px; font-weight: 700; padding: 0 4px;
+    border-radius: 4px; background: var(--bg2); color: var(--fg0); border: 1px solid var(--bd0);
+    white-space: nowrap; cursor: pointer;
+  }
+  .node-tok-badge.is-rework {
+    color: var(--warn); border-color: rgba(210,153,34,0.55); background: rgba(210,153,34,0.14);
+  }
+  .node-heat-track {
+    width: 100%; height: 3px; border-radius: 999px; background: var(--bg2); overflow: hidden; flex-shrink: 0;
+  }
+  .node-heat-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
   .drawer {
     height: 252px; min-height: 200px; display: flex; flex-direction: column;
-    background: var(--bg1); border-top: 1px solid var(--bd0);
+    background: var(--bg1); border-top: 1px solid var(--bd0); transition: height 0.15s ease;
   }
+  .drawer.drawer-tall { height: 420px; min-height: 280px; max-height: 62vh; }
+  .drawer.drawer-full { height: calc(100vh - 96px); min-height: 360px; max-height: calc(100vh - 80px); }
+  .drawer-right { display: flex; align-items: center; gap: 8px; }
+  .btn-mini {
+    background: var(--bg1); color: var(--fg0); border: 1px solid var(--bd0);
+    border-radius: 5px; padding: 2px 7px; font-size: 10px; font-weight: 600; cursor: pointer;
+  }
+  .btn-mini:hover { border-color: var(--accent); }
   .drawer-tabs {
     display: flex; align-items: center; justify-content: space-between;
     padding: 0 12px; border-bottom: 1px solid var(--bd0); background: var(--bg2);
@@ -263,6 +306,165 @@
     background: rgba(248,81,73,0.2); color: var(--err); font-weight: 700;
   }
   .ac-list { margin: 4px 0 0; padding-left: 16px; font-size: 11px; line-height: 1.45; }
+
+  /* Token Observability HUD, L1-L3 Drill-down & 12 Catalog Charts */
+  .usage-hud {
+    position: sticky; left: 0; width: min(1840px, calc(100vw - 18px));
+    background: var(--bg1); border-bottom: 1px solid var(--bd0);
+    padding: 8px 12px; z-index: 4; box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+  }
+  .usage-hud-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .usage-hud-left, .usage-hud-right { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .hud-toggle-btn {
+    background: var(--bg2); color: var(--fg0); border: 1px solid var(--bd0);
+    border-radius: 6px; padding: 3px 8px; font-size: 11px; font-weight: 700; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .hud-toggle-btn:hover { border-color: var(--accent); }
+  .usage-kpis { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .kpi-chip {
+    background: var(--bg0); border: 1px solid var(--bd0); border-radius: 6px;
+    padding: 2px 7px; display: inline-flex; align-items: baseline; gap: 4px; font-size: 10.5px;
+  }
+  .kpi-lbl { color: var(--fg1); font-size: 9.5px; font-weight: 600; }
+  .kpi-val { font-family: var(--mono); font-weight: 700; color: var(--fg0); }
+  .kpi-chip.kpi-warn { border-color: rgba(210,153,34,0.55); }
+  .kpi-chip.kpi-warn .kpi-val { color: var(--warn); }
+  .seg-toggle {
+    display: inline-flex; background: var(--bg0); border: 1px solid var(--bd0);
+    border-radius: 6px; padding: 2px; gap: 1px;
+  }
+  .seg-btn, .lens-btn {
+    background: transparent; color: var(--fg1); border: none; border-radius: 4px;
+    padding: 3px 7px; font-size: 10.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  }
+  .seg-btn:hover, .lens-btn:hover { color: var(--fg0); }
+  .seg-btn.active, .lens-btn.active { background: var(--accent); color: #fff; }
+  .usage-hud-body {
+    margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--bd0);
+    overflow-x: auto; max-height: 225px; overflow-y: auto;
+  }
+  .usage-empty {
+    padding: 14px; text-align: center; border: 1px dashed var(--bd0);
+    border-radius: 8px; background: var(--bg0); color: var(--fg1); font-size: 11px;
+  }
+  .usage-empty strong { color: var(--fg0); display: block; margin-bottom: 3px; font-size: 12px; }
+  .usage-svg { display: block; width: 100%; height: auto; font-family: var(--font); }
+  .svg-axis { stroke: var(--bd0); stroke-width: 1; }
+  .svg-grid { stroke: var(--bd0); stroke-opacity: 0.45; stroke-width: 1; stroke-dasharray: 2 3; }
+  .svg-lbl { fill: var(--fg1); font-size: 10px; }
+  .svg-val { fill: var(--fg0); font-size: 10px; font-family: var(--mono); font-weight: 600; }
+  .svg-click { cursor: pointer; }
+  .svg-click:hover { opacity: 0.85; }
+  .chart-legend {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 10px; color: var(--fg1); margin-top: 4px;
+  }
+  .leg-item { display: inline-flex; align-items: center; gap: 4px; }
+  .leg-sw { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+  .agent-lb { display: flex; flex-direction: column; gap: 4px; }
+  .agent-row {
+    display: grid; grid-template-columns: minmax(210px, 280px) 1fr 78px 62px; gap: 8px;
+    align-items: center; padding: 3px 6px; border-radius: 6px;
+    background: var(--bg0); border: 1px solid var(--bd0); cursor: pointer; font-size: 10.5px;
+    color: var(--fg0); text-align: left;
+  }
+  .agent-row:hover { border-color: var(--accent); }
+  .agent-row.is-failed { border-color: rgba(248,81,73,0.65); }
+  .agent-row.is-resumed { border-color: rgba(210,153,34,0.55); }
+  .agent-id { display: flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .agent-bar-track { height: 11px; background: var(--bg2); border-radius: 3px; overflow: hidden; display: flex; }
+  .agent-bar-seg { height: 100%; }
+  .agent-tok { font-family: var(--mono); font-size: 10px; text-align: right; font-weight: 700; }
+  .agent-meta { font-family: var(--mono); font-size: 9.5px; color: var(--fg1); text-align: right; }
+  .st-chip {
+    font-size: 8.5px; font-weight: 700; padding: 1px 5px; border-radius: 999px;
+    background: var(--bg2); color: var(--fg1); flex-shrink: 0;
+  }
+  .st-chip-done { background: rgba(63,185,80,0.2); color: var(--ok); }
+  .st-chip-failed { background: rgba(248,81,73,0.22); color: var(--err); }
+  .st-chip-resumed { background: rgba(210,153,34,0.22); color: var(--warn); }
+  .st-chip-running { background: rgba(88,166,255,0.2); color: var(--live); }
+  .orch-tag {
+    font-size: 8.5px; font-weight: 700; padding: 0 4px; border-radius: 3px;
+    background: rgba(219,109,40,0.2); color: var(--ch-orch); flex-shrink: 0;
+  }
+  .act-layout { display: grid; grid-template-columns: 168px 1fr; gap: 14px; align-items: center; }
+  .usage-toolbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--bd0);
+  }
+  .breadcrumb { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 11px; }
+  .crumb-btn {
+    background: var(--bg2); color: var(--fg0); border: 1px solid var(--bd0);
+    border-radius: 4px; padding: 2px 6px; font-size: 10.5px; font-weight: 600; cursor: pointer;
+  }
+  .crumb-btn:hover { border-color: var(--accent); }
+  .crumb-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .crumb-sep { color: var(--fg1); }
+  .section-hd {
+    font-size: 11.5px; font-weight: 700; margin: 12px 0 6px; display: flex; align-items: center;
+    justify-content: space-between; gap: 8px; color: var(--fg0);
+  }
+  .usage-tbl-wrap { overflow-x: auto; }
+  .usage-tbl {
+    width: 100%; border-collapse: collapse; font-size: 10.5px;
+  }
+  .usage-tbl th, .usage-tbl td {
+    padding: 4px 6px; border-bottom: 1px solid var(--bd0); text-align: left; white-space: nowrap;
+  }
+  .usage-tbl th { color: var(--fg1); font-weight: 600; background: var(--bg2); position: sticky; top: 0; }
+  .usage-tbl td.num, .usage-tbl th.num { text-align: right; font-family: var(--mono); }
+  .usage-tbl tr.row-click { cursor: pointer; }
+  .usage-tbl tr.row-click:hover td { background: var(--bg2); }
+  .usage-tbl tr.row-active td { background: rgba(56,139,253,0.14); }
+  .usage-tbl tfoot td { font-weight: 700; background: var(--bg2); border-top: 1px solid var(--bd0); }
+  .chart-grid {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 6px;
+  }
+  @media (max-width: 1180px) { .chart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 760px) { .chart-grid { grid-template-columns: 1fr; } }
+  .chart-card {
+    background: var(--bg0); border: 1px solid var(--bd0); border-radius: 8px;
+    padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; min-width: 0;
+  }
+  .chart-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .chart-card-title { font-weight: 700; font-size: 11px; color: var(--fg0); }
+  .chart-card-sub { font-size: 9.5px; color: var(--fg1); }
+  .quota-row { display: grid; grid-template-columns: 105px 76px 1fr 68px; gap: 6px; align-items: center; font-size: 10px; }
+  .quota-input {
+    width: 74px; background: var(--bg1); color: var(--fg0); border: 1px solid var(--bd0);
+    border-radius: 4px; padding: 2px 4px; font-family: var(--mono); font-size: 10px; text-align: right;
+  }
+  .heat-grid { display: grid; gap: 3px; font-size: 9.5px; align-items: center; }
+  .heat-cell {
+    border-radius: 3px; padding: 3px 4px; text-align: center; font-family: var(--mono);
+    font-size: 9px; border: 1px solid var(--bd0); color: var(--fg0); overflow: hidden; text-overflow: ellipsis;
+  }
+  .jump-list { display: flex; flex-direction: column; gap: 4px; }
+  .jump-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 4px 6px; background: var(--bg1); border: 1px solid var(--bd0); border-radius: 5px; font-size: 10px;
+  }
+  .jump-delta { font-family: var(--mono); font-weight: 700; color: var(--warn); }
+  .usage-tooltip {
+    position: fixed; pointer-events: none; z-index: 999;
+    background: var(--bg1); color: var(--fg0); border: 1px solid var(--accent);
+    border-radius: 6px; padding: 6px 8px; font-size: 10px; font-family: var(--mono);
+    box-shadow: 0 4px 16px rgba(0,0,0,0.35); max-width: 280px; white-space: pre-wrap; line-height: 1.38;
+  }
+  .pill-shared {
+    font-size: 8.5px; padding: 0 4px; border-radius: 3px;
+    border: 1px dashed var(--ch-alloc); color: var(--fg1); margin-left: 3px;
+  }
+  .tier-row { display: grid; grid-template-columns: 112px 1fr 72px 50px; gap: 6px; align-items: center; font-size: 10px; margin: 3px 0; }
+  .hbar-track { height: 9px; background: var(--bg2); border-radius: 3px; overflow: hidden; display: flex; }
+  .hbar-fill { height: 100%; }
+  .callout-ok {
+    padding: 10px; border-radius: 6px; border: 1px solid rgba(63,185,80,0.45);
+    background: rgba(63,185,80,0.1); color: var(--ok); font-size: 10.5px; font-weight: 600;
+  }
 </style>
 </head>
 <body>
@@ -304,12 +506,15 @@
       <div id="kb-board" class="kb-board"></div>
     </div>
     <div id="dag-stage" class="dag-stage" style="display:none">
-      <svg id="dag-wires" class="dag-svg" viewBox="0 0 1840 376"></svg>
-      <div id="dag-nodes"></div>
+      <div id="usage-hud" class="usage-hud"></div>
+      <div id="dag-graph" class="dag-graph">
+        <svg id="dag-wires" class="dag-svg" viewBox="0 0 1840 376"></svg>
+        <div id="dag-nodes"></div>
+      </div>
     </div>
   </main>
 
-  <section class="drawer">
+  <section id="drawer" class="drawer">
     <div class="drawer-tabs">
       <div class="tab-group">
         <button type="button" class="tab-btn active" data-tab="story">Story &amp; Criteria</button>
@@ -317,12 +522,17 @@
         <button type="button" class="tab-btn" data-tab="events">Live Tool Stream</button>
         <button type="button" class="tab-btn" data-tab="diff">Branch &amp; Git Diff</button>
         <button type="button" class="tab-btn" data-tab="gates">Gates &amp; Holdouts</button>
+        <button type="button" class="tab-btn" data-tab="usage">Token Usage</button>
       </div>
-      <span id="inspector-node-title" class="muted">Orchestrator</span>
+      <div class="drawer-right">
+        <button type="button" id="btn-drawer-size" class="btn-mini" style="display:none">Full</button>
+        <span id="inspector-node-title" class="muted">Orchestrator</span>
+      </div>
     </div>
     <div id="inspector-body" class="drawer-body"></div>
   </section>
 </div>
+<div id="usage-tooltip" class="usage-tooltip" style="display:none"></div>
 <script>
 (()=>{var zw=Object.defineProperty;var x=(e,t,r)=>()=>{if(r)throw r[0];try{return e&&(t=e(e=0)),t}catch(o){throw r=[o],o}};var ww=(e,t)=>()=>{try{return t||e((t={exports:{}}).exports,t),t.exports}catch(r){throw t=0,r}},wt=(e,t)=>{for(var r in t)zw(e,r,{get:t[r],enumerable:!0})};var kw,Yv,xw,Iw,Rw,Tw,Xv,Pw,eS,tS=x(()=>{kw=Object.create,Yv=Object.defineProperty,xw=Object.getOwnPropertyDescriptor,Iw=Object.getOwnPropertyNames,Rw=Object.getPrototypeOf,Tw=Object.prototype.hasOwnProperty,Xv=(e,t)=>()=>(t||e((t={exports:{}}).exports,t),t.exports),Pw=(e,t,r,o)=>{if(t&&typeof t=="object"||typeof t=="function")for(var n=Iw(t),i=0,a=n.length,s;i<a;i++)s=n[i],!Tw.call(e,s)&&s!==r&&Yv(e,s,{get:(c=>t[c]).bind(null,s),enumerable:!(o=xw(t,s))||o.enumerable});return e},eS=(e,t,r)=>(r=e!=null?kw(Rw(e)):{},Pw(t||!e||!e.__esModule?Yv(r,"default",{value:e,enumerable:!0}):r,e))});function nS(e){return typeof e=="string"&&Ew.has(e.replace(/#$/,""))}var Ew,rS=x(()=>{Ew=new Set(["https://json-schema.org/draft/2019-09/schema","http://json-schema.org/draft/2019-09/schema"])});var $={};wt($,{BIGINT_FORMAT_RANGES:()=>bo,CONSTANT_CATCH:()=>ss,Class:()=>kd,NUMBER_FORMAT_RANGES:()=>So,aborted:()=>Ne,allowsEval:()=>Rd,assert:()=>Aw,assertEqual:()=>Nw,assertIs:()=>Cw,assertNever:()=>jw,assertNotEqual:()=>Ow,assignProp:()=>$e,attachSchema:()=>_o,base64ToUint8Array:()=>cS,base64urlToUint8Array:()=>tk,cached:()=>wr,captureStackTrace:()=>os,cleanEnum:()=>ek,cleanRegex:()=>xt,clone:()=>G,cloneDef:()=>Lw,codePointLength:()=>Nn,constantCatch:()=>Od,createTransparentProxy:()=>Hw,defineLazy:()=>xd,defineLazyInternal:()=>Q,derived:()=>ok,esc:()=>Ee,escapeRegex:()=>nt,explicitlyAborted:()=>Ed,extend:()=>Qw,finalizeIssue:()=>Le,floatSafeRemainder:()=>ho,getElementAtPath:()=>Mw,getEnumValues:()=>$r,getLengthableOrigin:()=>$o,getParsedType:()=>Fw,getSizableOrigin:()=>yo,hexToUint8Array:()=>rk,hide:()=>zo,installLazyProp:()=>lk,isObject:()=>En,isPlainObject:()=>tt,issue:()=>Ir,joinValues:()=>b,jsonStringifyReplacer:()=>zr,members:()=>Nd,merge:()=>Ww,mergeDefs:()=>at,normalizeParams:()=>T,nullish:()=>is,numKeys:()=>Vw,objectClone:()=>Dw,omit:()=>Jw,optionalKeys:()=>Pd,own:()=>Jt,parsedType:()=>w,partial:()=>Gw,pick:()=>Bw,prefixIssues:()=>Ue,primitiveTypes:()=>Td,promiseAllObject:()=>qw,propertyKeyTypes:()=>vo,randomString:()=>Zw,rawShape:()=>kr,required:()=>Yw,safeExtend:()=>Kw,shallowClone:()=>go,sizeCaps:()=>xr,slugify:()=>Id,stringifyPrimitive:()=>z,toZod:()=>fo,uint8ArrayToBase64:()=>lS,uint8ArrayToBase64url:()=>nk,uint8ArrayToHex:()=>ik,unwrapMessage:()=>yr});function Nw(e){return e}function Ow(e){return e}function fo(){return e=>e}function Cw(e){}function jw(e){throw new Error("Unexpected value in exhaustive check")}function Aw(e){}function $r(e){let t=Object.values(e).filter(o=>typeof o=="number");return Object.entries(e).filter(([o,n])=>t.indexOf(+o)===-1).map(([o,n])=>n)}function b(e,t="|"){return e.map(r=>z(r)).join(t)}function zr(e,t){return typeof t=="bigint"?t.toString():t}function wr(e){return new wd(e)}function is(e){return e==null}function xt(e){let t=e.startsWith("^")?1:0,r=e.endsWith("$")?e.length-1:e.length;return e.slice(t,r)}function ho(e,t){let r=e/t,o=Math.round(r),n=4*Number.EPSILON*Math.max(Math.abs(r),1);return Math.abs(r-o)<n?0:r-o}function xd(e,t,r){let o;Object.defineProperty(e,t,{get(){if(o!==iS)return o===void 0&&(o=iS,o=r()),o},set(n){Object.defineProperty(e,t,{value:n})},configurable:!0})}function Dw(e){return Object.create(Object.getPrototypeOf(e),Object.getOwnPropertyDescriptors(e))}function $e(e,t,r){Object.defineProperty(e,t,{value:r,writable:!0,enumerable:!0,configurable:!0})}function kr(e){let t=Object.getOwnPropertyDescriptor(e,"shape");return t?.get?t.get.raw:t?.value}function kt(e){return kr(e._zod.def)??e._zod.def.shape}function oS(e,t,r){Object.defineProperty(e,t,{get(){let o=r();return $e(this,t,o),o},enumerable:!0,configurable:!0})}function aS(e,t,r){t in e?$e(e,t,r):e[t]=r}function Pn(e,t,r,o){let n=kt(t);for(let i of r){let a=Object.getOwnPropertyDescriptor(n,i);a.enumerable&&(a.get?oS(e,i,()=>{let s=t._zod.def.shape[i];return o?o(s,i):s}):aS(e,i,o?o(a.value,i):a.value))}}function Uw(e,t){for(let r of Reflect.ownKeys(t)){let o=Object.getOwnPropertyDescriptor(t,r);o.enumerable&&(o.get?oS(e,r,()=>t[r]):aS(e,r,o.value))}}function at(...e){let t={};for(let r of e){let o=Object.getOwnPropertyDescriptors(r);Object.assign(t,o)}return Object.defineProperties({},t)}function Lw(e){return at(e._zod.def)}function Mw(e,t){return t?t.reduce((r,o)=>r?.[o],e):e}function qw(e){let t=Object.keys(e),r=t.map(o=>e[o]);return Promise.all(r).then(o=>{let n={};for(let i=0;i<t.length;i++)n[t[i]]=o[i];return n})}function Zw(e=10){let t="abcdefghijklmnopqrstuvwxyz",r="";for(let o=0;o<e;o++)r+=t[Math.floor(Math.random()*t.length)];return r}function Ee(e){return JSON.stringify(e)}function Id(e){return e.toLowerCase().trim().replace(/[^\w\s-]/g,"").replace(/[\s_-]+/g,"-").replace(/^-+|-+$/g,"")}function En(e){return typeof e=="object"&&e!==null&&!Array.isArray(e)}function tt(e){if(En(e)===!1)return!1;let t=e.constructor;if(t===void 0||typeof t!="function")return!0;let r=t.prototype;return!(En(r)===!1||Object.prototype.hasOwnProperty.call(r,"isPrototypeOf")===!1)}function go(e){return tt(e)?{...e}:Array.isArray(e)?[...e]:e instanceof Map?new Map(e):e instanceof Set?new Set(e):e}function Vw(e){let t=0;for(let r in e)Object.prototype.hasOwnProperty.call(e,r)&&t++;return t}function nt(e){return e.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")}function G(e,t,r){let o=new e._zod.constr(t??e._zod.def);return(!t||r?.parent)&&(o._zod.parent=e),o}function T(e){let t=e;if(!t)return{};if(typeof t=="string")return{error:()=>t};if(t?.message!==void 0){if(t?.error!==void 0)throw new Error("Cannot specify both `message` and `error` params");t.error=t.message}return delete t.message,typeof t.error=="string"?{...t,error:()=>t.error}:t}function Hw(e){let t;return new Proxy({},{get(r,o,n){return t??(t=e()),Reflect.get(t,o,n)},set(r,o,n,i){return t??(t=e()),Reflect.set(t,o,n,i)},has(r,o){return t??(t=e()),Reflect.has(t,o)},deleteProperty(r,o){return t??(t=e()),Reflect.deleteProperty(t,o)},ownKeys(r){return t??(t=e()),Reflect.ownKeys(t)},getOwnPropertyDescriptor(r,o){return t??(t=e()),Reflect.getOwnPropertyDescriptor(t,o)},defineProperty(r,o,n){return t??(t=e()),Reflect.defineProperty(t,o,n)}})}function z(e){return typeof e=="bigint"?e.toString()+"n":typeof e=="string"?`"${e}"`:`${e}`}function Pd(e){return Object.keys(e).filter(t=>e[t]._zod.optin!==void 0&&e[t]._zod.optout==="optional")}function Bw(e,t){let r=e._zod.def,o=r.checks;if(o&&o.length>0)throw new Error(".pick() cannot be used on object schemas containing refinements");let i={};return Pn(i,e,as(e,t)),G(e,at(r,{shape:i,checks:[]}))}function as(e,t){let r=kt(e),o=[];for(let n of Reflect.ownKeys(t)){if(!Object.getOwnPropertyDescriptor(r,n)?.enumerable)throw new Error(`Unrecognized key: "${String(n)}"`);t[n]&&o.push(n)}return o}function Jw(e,t){let r=e._zod.def,o=r.checks;if(o&&o.length>0)throw new Error(".omit() cannot be used on object schemas containing refinements");let i=new Set(as(e,t)),a={};return Pn(a,e,Reflect.ownKeys(kt(e)).filter(s=>!i.has(s))),G(e,at(r,{shape:a,checks:[]}))}function Qw(e,t){if(!tt(t))throw new Error("Invalid input to extend: expected a plain object");let r=e._zod.def.checks;if(r&&r.length>0){let n=kt(e);for(let i of Reflect.ownKeys(t))if(Object.getOwnPropertyDescriptor(n,i)!==void 0)throw new Error("Cannot overwrite keys on object schemas containing refinements. Use `.safeExtend()` instead.")}return G(e,at(e._zod.def,{shape:sS(e,t)}))}function sS(e,t){let r={};return Pn(r,e,Reflect.ownKeys(kt(e))),Uw(r,t),r}function Kw(e,t){if(!tt(t))throw new Error("Invalid input to safeExtend: expected a plain object");return G(e,at(e._zod.def,{shape:sS(e,t)}))}function Ww(e,t){if(!t?._zod?.def)throw new Error("Invalid input to merge: expected an object schema. To merge a plain shape, use `.extend()`.");if(e._zod.def.checks?.length)throw new Error(".merge() cannot be used on object schemas containing refinements. Use .safeExtend() instead.");let r={};Pn(r,e,Reflect.ownKeys(kt(e))),Pn(r,t,Reflect.ownKeys(kt(t)));let o=at(e._zod.def,{shape:r,get catchall(){return t._zod.def.catchall},checks:t._zod.def.checks??[]});return G(e,o)}function Gw(e,t,r,o="partial"){let i=t._zod.def.checks;if(i&&i.length>0)throw new Error(`.${o}() cannot be used on object schemas containing refinements`);let s=r?new Set(as(t,r)):void 0,c={};return Pn(c,t,Reflect.ownKeys(kt(t)),e&&((l,d)=>s&&!s.has(d)?l:new e({type:"optional",innerType:l}))),G(t,at(t._zod.def,{shape:c,checks:[]}))}function Yw(e,t,r){let o=r?new Set(as(t,r)):void 0,n={};return Pn(n,t,Reflect.ownKeys(kt(t)),(i,a)=>o&&!o.has(a)?i:new e({type:"nonoptional",innerType:i})),G(t,at(t._zod.def,{shape:n}))}function Ne(e,t=0){if(e.aborted===!0)return!0;for(let r=t;r<e.issues.length;r++)if(e.issues[r]?.continue!==!0)return!0;return!1}function Ed(e,t=0){if(e.aborted===!0)return!0;for(let r=t;r<e.issues.length;r++)if(e.issues[r]?.continue===!1)return!0;return!1}function Ue(e,t){return t.map(r=>{var o;return(o=r).path??(o.path=[]),r.path.unshift(e),r})}function yr(e){return typeof e=="string"?e:e?.message}function xr(e){let t=[];for(let r of e??[]){let o=r._zod.def;if(!/_(length|size)$|_equals$/.test(o.check))break;let n=o.maximum??o.length??o.size;n>=0&&t.push([n,r])}return t}function _o(e,t,r){var o;for(let n=t;n<e.length;n++)(o=e[n]).schema??(o.schema=r)}function Le(e,t,r){var o;let n=e.inst?._zod?.traits;n?.has("$ZodType")&&(n.has("$ZodCheck")?(o=e).schema??(o.schema=e.inst):e.schema=e.inst);let i=e.schema!==e.inst?e.schema?._zod.def?.error:void 0,a=e.message?e.message:yr(e.inst?._zod.def?.error?.(e))??yr(i?.(e))??yr(t?.error?.(e))??yr(r.customError?.(e))??yr(r.localeError?.(e))??"Invalid input",s={};for(let c of Object.keys(e))c==="inst"||c==="schema"||c==="continue"||c==="input"||c==="__proto__"||(s[c]=e[c]);return s.path??(s.path=[]),s.message=a,t?.reportInput&&(s.input=e.input),s}function yo(e){return e instanceof Set?"set":e instanceof Map?"map":e instanceof File?"file":"unknown"}function Nn(e){let t=e.length;if(!Xw.test(e))return t;let r=t;for(let o=0;o<t-1;o++)(e.charCodeAt(o)&64512)===55296&&(e.charCodeAt(o+1)&64512)===56320&&(r--,o++);return r}function $o(e){return Array.isArray(e)?"array":typeof e=="string"?"string":"unknown"}function w(e){let t=typeof e;switch(t){case"number":return Number.isNaN(e)?"nan":"number";case"object":{if(e===null)return"null";if(Array.isArray(e))return"array";let r=e;if(r&&Object.getPrototypeOf(r)!==Object.prototype&&"constructor"in r&&r.constructor)return r.constructor.name}}return t}function Ir(...e){let[t,r,o]=e;return typeof t=="string"?{message:t,code:"custom",input:r,inst:o}:{...t}}function ek(e){return Object.entries(e).filter(([t,r])=>Number.isNaN(Number.parseInt(t,10))).map(t=>t[1])}function cS(e){let t=atob(e),r=new Uint8Array(t.length);for(let o=0;o<t.length;o++)r[o]=t.charCodeAt(o);return r}function lS(e){let t="";for(let r=0;r<e.length;r++)t+=String.fromCharCode(e[r]);return btoa(t)}function tk(e){let t=e.replace(/-/g,"+").replace(/_/g,"/"),r="=".repeat((4-t.length%4)%4);return cS(t+r)}function nk(e){return lS(e).replace(/\+/g,"-").replace(/\//g,"_").replace(/=/g,"")}function rk(e){let t=e.replace(/^0x/,"");if(t.length%2!==0)throw new Error("Invalid hex string length");let r=new Uint8Array(t.length/2);for(let o=0;o<t.length;o+=2)r[o/2]=Number.parseInt(t.slice(o,o+2),16);return r}function ik(e){return Array.from(e).map(t=>t.toString(16).padStart(2,"0")).join("")}function Nd(e,t){for(let r in t){let o=Object.getOwnPropertyDescriptor(t,r);o.get?Object.defineProperty(e,r,{...o,enumerable:!1}):ak(e,r,o.value)}}function Jt(e,t,r,o=!0){return Object.defineProperty(e,t,{configurable:!0,writable:!0,enumerable:o,value:r}),r}function zo(e,t,r){return Jt(e,t,r,!1)}function ok(e,t){for(let r in e){let o=e[r];Object.defineProperty(t,r,{configurable:!0,enumerable:!0,get(){return Jt(this,r,o(this))},set(n){Jt(this,r,n)}})}return t}function ak(e,t,r){Object.defineProperty(e,t,{configurable:!0,get(){return this==null?r:Jt(this,t,r.bind(this))},set(o){Jt(this,t,o)}})}function sk(e,t){let r=Object.getPrototypeOf(e);return t in r?void 0:r}function Q(e,t,r){let o=Object.getPrototypeOf(e._zod);if(t in o&&zd!==e._zod){zd=void 0;return}zd=e._zod,Object.defineProperty(o,t,{configurable:!0,get(){Object.defineProperty(this,t,ck);let n=Bt;Bt=!1;try{let i=r(this);return Bt?delete this[t]:Object.defineProperty(this,t,{configurable:!0,writable:!0,value:i}),Bt=Bt||n,i}catch(i){throw delete this[t],Bt=Bt||n,i}},set(n){Object.defineProperty(this,t,{configurable:!0,writable:!0,value:n})}})}function lk(e,t,r,o){let n=sk(e,t);n&&Object.defineProperty(n,t,{configurable:!0,get(){let i={configurable:!0,writable:!0,enumerable:o,value:void 0};return Object.defineProperty(this,t,i),i.value=r(this),Object.defineProperty(this,t,i),i.value},set(i){Object.defineProperty(this,t,{configurable:!0,writable:!0,enumerable:o,value:i})}})}function Od(e){let t=()=>e;return t[ss]=!0,t}var wd,iS,os,Rd,Fw,vo,Td,So,bo,Xw,kd,zd,Bt,ck,ss,N=x(()=>{Qt();wd=class{constructor(t){this._getter=t,this._value=void 0}get value(){let t=this._getter;return t!==void 0&&(this._value=t(),this._getter=void 0),this._value}};iS=Symbol("evaluating");os="captureStackTrace"in Error?Error.captureStackTrace:(...e)=>{};Rd=wr(()=>{if(ye.jitless||typeof navigator<"u"&&navigator?.userAgent?.includes("Cloudflare"))return!1;try{let e=Function;return new e(""),!0}catch{return!1}});Fw=e=>{let t=typeof e;switch(t){case"undefined":return"undefined";case"string":return"string";case"number":return Number.isNaN(e)?"nan":"number";case"boolean":return"boolean";case"function":return"function";case"bigint":return"bigint";case"symbol":return"symbol";case"object":return Array.isArray(e)?"array":e===null?"null":e.then&&typeof e.then=="function"&&e.catch&&typeof e.catch=="function"?"promise":typeof Map<"u"&&e instanceof Map?"map":typeof Set<"u"&&e instanceof Set?"set":typeof Date<"u"&&e instanceof Date?"date":typeof File<"u"&&e instanceof File?"file":"object";default:throw new Error(`Unknown data type: ${t}`)}},vo=new Set(["string","number","symbol"]),Td=new Set(["string","number","bigint","boolean","symbol","undefined"]);So={safeint:[Number.MIN_SAFE_INTEGER,Number.MAX_SAFE_INTEGER],int32:[-2147483648,2147483647],uint32:[0,4294967295],float32:[-34028234663852886e22,34028234663852886e22],float64:[-Number.MAX_VALUE,Number.MAX_VALUE]},bo={int64:[BigInt("-9223372036854775808"),BigInt("9223372036854775807")],uint64:[BigInt(0),BigInt("18446744073709551615")]};Xw=/[\uD800-\uDBFF]/;kd=class{constructor(...t){}};Bt=!1,ck={configurable:!0,get(){Bt=!0}};ss="~constantCatch"});function uk(e){let t=dS;if(t){let r=t.stackTraceLimit;if(typeof r=="number"){try{t.stackTraceLimit=0}catch{return dS=null,new e}try{return new e}finally{t.stackTraceLimit=r}}}return new e}function S(e,t,r,o){let n={};function i(g){this.def=g,this.constr=h,this.traits=new Set}i.prototype=n;let a=r,s=a&&new WeakSet;function c(g,p){if(g._zod){if(g._zod.traits.has(e))return}else{Cd.value=new i(p);try{Object.defineProperty(g,"_zod",Cd)}finally{Cd.value=void 0}}if(g._zod.traits.add(e),t(g,p),s){let _=Object.getPrototypeOf(g),y=g._zod.constr.prototype,I=_;for(;I&&I!==y;)I=Object.getPrototypeOf(I);let R=I??_;s.has(R)||(s.add(R),Nd(R,a))}let v=h.prototype;for(let _ in v)Object.prototype.hasOwnProperty.call(v,_)&&(_ in g||(g[_]=v[_].bind(g)))}let l=o?.Parent??Object;class d extends l{}Object.defineProperty(d,"name",{value:e});function h(g){let p=o?.Parent?uk(d):this;c(p,g);let v=p._zod.deferred;if(v){for(let y of v)y();p._zod.deferred=void 0}let _=globalThis.__zod_globalConfig?.postProcessor;return _&&_(p),p}return Object.defineProperty(h,"init",{value:c}),Object.defineProperty(h,Symbol.hasInstance,{value:g=>o?.Parent&&g instanceof o.Parent?!0:g?._zod?.traits?.has(e)}),Object.defineProperty(h,"name",{value:e}),h}function le(e){return e&&Object.assign(ye,e),ye}var uS,jd,Cd,dS,Ad,Me,Kt,ye,Qt=x(()=>{N();jd=Object.freeze({status:"aborted"}),Cd={value:void 0,enumerable:!1},dS="captureStackTrace"in Error?Error:null;Ad=Symbol("zod_brand"),Me=class extends Error{constructor(){super("Encountered Promise during synchronous parse. Use .parseAsync() instead.")}},Kt=class extends Error{constructor(t){super(`Encountered unidirectional transform during encode: ${t}`),this.name="ZodEncodeError"}};(uS=globalThis).__zod_globalConfig??(uS.__zod_globalConfig={});ye=globalThis.__zod_globalConfig});function dk(){let e=this._zod;return e.message??(e.message=JSON.stringify(e.def,zr,2)),e.message}function mk(e){this._zod.message=e}function fk(e,t,r){return Object.prototype.hasOwnProperty.call(e,t)||(t==="__proto__"?Object.defineProperty(e,t,{value:r(),writable:!0,enumerable:!0,configurable:!0}):e[t]=r()),e[t]}function wo(e,t=r=>r.message){let r={},o=[];for(let n of e.issues)n.path.length>0?fk(r,n.path[0],()=>[]).push(t(n)):o.push(t(n));return{formErrors:o,fieldErrors:r}}function ko(e,t=r=>r.message){let r={_errors:[]},o=(n,i=[])=>{for(let a of n.issues)if(a.code==="invalid_union"&&a.errors.length)a.errors.map(s=>o({issues:s},[...i,...a.path]));else if(a.code==="invalid_key")o({issues:a.issues},[...i,...a.path]);else if(a.code==="invalid_element")o({issues:a.issues},[...i,...a.path]);else{let s=[...i,...a.path];if(s.length===0)r._errors.push(t(a));else{let c=r,l=0;for(;l<s.length;){let d=s[l],h=l===s.length-1;if(d==="_errors"){h&&c._errors.push(t(a)),l++;continue}Object.prototype.hasOwnProperty.call(c,d)||Object.defineProperty(c,d,{value:{_errors:[]},enumerable:!0,writable:!0,configurable:!0});let g=c[d];h&&g._errors.push(t(a)),c=g,l++}}}};return o(e),r}function Md(e,t=r=>r.message){let r={errors:[]},o=(n,i=[])=>{var a;for(let s of n.issues)if(s.code==="invalid_union"&&s.errors.length)s.errors.map(c=>o({issues:c},[...i,...s.path]));else if(s.code==="invalid_key")o({issues:s.issues},[...i,...s.path]);else if(s.code==="invalid_element")o({issues:s.issues},[...i,...s.path]);else{let c=[...i,...s.path];if(c.length===0){r.errors.push(t(s));continue}let l=r,d=0;for(;d<c.length;){let h=c[d],g=d===c.length-1;typeof h=="string"?(l.properties??(l.properties={}),Object.prototype.hasOwnProperty.call(l.properties,h)||Object.defineProperty(l.properties,h,{value:{errors:[]},enumerable:!0,writable:!0,configurable:!0}),l=l.properties[h]):(l.items??(l.items=[]),(a=l.items)[h]??(a[h]={errors:[]}),l=l.items[h]),g&&l.errors.push(t(s)),d++}}};return o(e),r}function fS(e){let t=[],r=e.map(o=>typeof o=="object"?o.key:o);for(let o of r)typeof o=="number"?t.push(`[${o}]`):typeof o=="symbol"?t.push(`[${JSON.stringify(String(o))}]`):/[^\w$]/.test(o)?t.push(`[${JSON.stringify(o)}]`):(t.length&&t.push("."),t.push(o));return t.join("")}function qd(e){let t=[],r=[...e.issues].sort((o,n)=>(o.path??[]).length-(n.path??[]).length);for(let o of r)t.push(`\u2716 ${o.message}`),o.path?.length&&t.push(`  \u2192 at ${fS(o.path)}`);return t.join(`
 `)}var pk,Ud,mS,pS,Ld,qe,Zd=x(()=>{Qt();N();pk={get:dk,set:mk,enumerable:!0,configurable:!0},Ud={value:void 0,enumerable:!1},mS=new WeakSet([Object.prototype,Error.prototype]),pS=(e,t)=>{e.name="$ZodError",Ud.value=t,Object.defineProperty(e,"issues",Ud),Ud.value=void 0,Object.defineProperty(e,"message",pk);let r=Object.getPrototypeOf(e);mS.has(r)||(mS.add(r),Object.defineProperty(r,"toString",{configurable:!0,enumerable:!1,get(){let o=()=>this.message;return Object.defineProperty(this,"toString",{value:o,configurable:!0,writable:!0}),o},set(o){Object.defineProperty(this,"toString",{value:o,configurable:!0,writable:!0})}}))},Ld=S("$ZodError",pS),qe=S("$ZodError",pS,void 0,{Parent:Error})});function cs(e,t){return{callee:t?.callee??e,Err:t?.Err}}function hS(e,t,r){let o;return{success:!1,get error(){return o||(o=new e(t.map(n=>Le(n,r,le()))),t=void 0,r=void 0),o},set error(n){o=n,t=void 0,r=void 0}}}function _k(e,t,r){let o=r?{...r,async:!1,abortEarly:!0}:{async:!1,abortEarly:!0},n=e._zod.bag.fallbackRun,i;if(n?(o[bk]=!0,i=n({value:t,issues:[]},o)):i=e._zod.run({value:t,issues:[]},o),i instanceof Promise)throw new Me;return i.issues.length===0}var Rr,ls,Tr,us,Pr,gk,Er,vk,Sk,bk,xo,Io,ds,yk,ms,$k,ps,zk,fs,wk,hs,kk,gs,xk,vs,Ik,Ss,Rk,Vd=x(()=>{Qt();Zd();N();Rr=e=>{let t=(r,o,n,i)=>{let a=n?{...n,async:!1}:{async:!1},s=r._zod.run({value:o,issues:[]},a);if(s instanceof Promise)throw new Me;if(s.issues.length){let c=new(i?.Err??e)(s.issues.map(l=>Le(l,a,le())));throw os(c,i?.callee??t),c}return s.value};return t},ls=Rr(qe),Tr=e=>{let t=async(r,o,n,i)=>{let a=n?{...n,async:!0}:{async:!0},s=r._zod.run({value:o,issues:[]},a);if(s instanceof Promise&&(s=await s),s.issues.length){let c=new(i?.Err??e)(s.issues.map(l=>Le(l,a,le())));throw os(c,i?.callee??t),c}return s.value};return t},us=Tr(qe),Pr=e=>(t,r,o)=>{let n=o?{...o,async:!1}:{async:!1},i=t._zod.run({value:r,issues:[]},n);if(i instanceof Promise)throw new Me;return i.issues.length?hS(e,i.issues,n):{success:!0,data:i.value}},gk=Pr(qe);Er=e=>async(t,r,o)=>{let n=o?{...o,async:!0}:{async:!0},i=t._zod.run({value:r,issues:[]},n);return i instanceof Promise&&(i=await i),i.issues.length?hS(e,i.issues,n):{success:!0,data:i.value}},vk=Er(qe),Sk=Symbol.for("zod.compile.invalid"),bk=Symbol.for("zod.compile.fallback"),xo=((e,t,r)=>{let o=e._zod.bag.validator;if(o!==void 0){if(o(t)!==Sk)return!0;if(o.definite===!0&&r===void 0)return!1}return _k(e,t,r)});Io=async(e,t,r)=>{let o=r?{...r,async:!0,abortEarly:!0}:{async:!0,abortEarly:!0},n=e._zod.run({value:t,issues:[]},o);return n instanceof Promise&&(n=await n),n.issues.length===0},ds=e=>{let t=Rr(e),r=(o,n,i,a)=>{let s=i?{...i,direction:"backward"}:{direction:"backward"};return t(o,n,s,cs(r,a))};return r},yk=ds(qe),ms=e=>{let t=Rr(e),r=(o,n,i,a)=>t(o,n,i,cs(r,a));return r},$k=ms(qe),ps=e=>{let t=Tr(e),r=async(o,n,i,a)=>{let s=i?{...i,direction:"backward"}:{direction:"backward"};return await t(o,n,s,cs(r,a))};return r},zk=ps(qe),fs=e=>{let t=Tr(e),r=async(o,n,i,a)=>await t(o,n,i,cs(r,a));return r},wk=fs(qe),hs=e=>(t,r,o)=>{let n=o?{...o,direction:"backward"}:{direction:"backward"};return Pr(e)(t,r,n)},kk=hs(qe),gs=e=>(t,r,o)=>Pr(e)(t,r,o),xk=gs(qe),vs=e=>async(t,r,o)=>{let n=o?{...o,direction:"backward"}:{direction:"backward"};return Er(e)(t,r,n)},Ik=vs(qe),Ss=e=>async(t,r,o)=>Er(e)(t,r,o),Rk=Ss(qe)});var rt={};wt(rt,{anyString:()=>gm,base64:()=>sm,base64url:()=>cm,bigint:()=>Sm,boolean:()=>bm,browserEmail:()=>Ak,cidrv4:()=>om,cidrv6:()=>am,creditCard:()=>bs,cuid:()=>Hd,cuid2:()=>Bd,currencyCode:()=>mm,date:()=>pm,datetime:()=>hm,domain:()=>um,duration:()=>Yd,e164:()=>dm,email:()=>em,emoji:()=>tm,extendedDuration:()=>Tk,guid:()=>Xd,hex:()=>wm,hostname:()=>lm,html5Email:()=>Ok,httpProtocol:()=>Ro,iban:()=>_s,idnEmail:()=>jk,integer:()=>To,ipv4:()=>nm,ipv6:()=>rm,ksuid:()=>Kd,lowercase:()=>$m,mac:()=>im,md5_base64:()=>Mk,md5_base64url:()=>qk,md5_hex:()=>Lk,nanoid:()=>Wd,nanoidOfLength:()=>Gd,null:()=>_m,number:()=>It,rfc5322Email:()=>Ck,sha1_base64:()=>Vk,sha1_base64url:()=>Fk,sha1_hex:()=>Zk,sha256_base64:()=>Bk,sha256_base64url:()=>Jk,sha256_hex:()=>Hk,sha384_base64:()=>Kk,sha384_base64url:()=>Wk,sha384_hex:()=>Qk,sha512_base64:()=>Yk,sha512_base64url:()=>Xk,sha512_hex:()=>Gk,string:()=>vm,time:()=>fm,ulid:()=>Jd,undefined:()=>ym,unicodeEmail:()=>gS,uppercase:()=>zm,uuid:()=>On,uuid4:()=>Pk,uuid6:()=>Ek,uuid7:()=>Nk,xid:()=>Qd});function Gd(e){return new RegExp(`^[a-zA-Z0-9_-]{${e}}$`)}function tm(){return new RegExp(Dk,"u")}function Uk(e){return new RegExp(`^${e}$`)}function Fd(e){let t="(?:[01]\\d|2[0-3]):[0-5]\\d";return typeof e.precision=="number"?e.precision===-1?`${t}`:e.precision===0?`${t}:[0-5]\\d`:`${t}:[0-5]\\d\\.\\d{${e.precision}}`:e.seconds?`${t}:[0-5]\\d(?:\\.\\d+)?`:`${t}(?::[0-5]\\d(?:\\.\\d+)?)?`}function fm(e){return new RegExp(`^${Fd(e)}$`)}function hm(e){let t=["Z"];e.offset&&t.push("([+-](?:[01]\\d|2[0-3]):[0-5]\\d)");let r=`${Fd({precision:e.precision,seconds:!0})}(?:${t.join("|")})`,o=e.local?`${r}|${Fd({precision:e.precision})}`:r;return new RegExp(`^${vS}T(?:${o})$`)}function Po(e,t){return new RegExp(`^[A-Za-z0-9+/]{${e}}${t}$`)}function Eo(e){return new RegExp(`^[A-Za-z0-9_-]{${e}}$`)}var Hd,Bd,Jd,Qd,Kd,Wd,Yd,Tk,Xd,On,Pk,Ek,Nk,em,Ok,Ck,gS,jk,Ak,Dk,nm,rm,im,om,am,sm,cm,lm,um,Ro,dm,bs,mm,_s,vS,pm,gm,vm,Sm,To,It,bm,_m,ym,$m,zm,wm,Lk,Mk,qk,Zk,Vk,Fk,Hk,Bk,Jk,Qk,Kk,Wk,Gk,Yk,Xk,Cn=x(()=>{N();Hd=/^[cC][0-9a-z]{6,}$/,Bd=/^[0-9a-z]+$/,Jd=/^[0-7][0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{25}$/,Qd=/^[0-9a-vA-V]{20}$/,Kd=/^[A-Za-z0-9]{27}$/,Wd=/^[a-zA-Z0-9_-]{21}$/;Yd=/^P(?:(\d+W)|(?!.*W)(?=\d|T\d)(\d+Y)?(\d+M)?(\d+D)?(T(?=\d)(\d+H)?(\d+M)?(\d+([.,]\d+)?S)?)?)$/,Tk=/^[-+]?P(?!$)(?:(?:[-+]?\d+Y)|(?:[-+]?\d+[.,]\d+Y$))?(?:(?:[-+]?\d+M)|(?:[-+]?\d+[.,]\d+M$))?(?:(?:[-+]?\d+W)|(?:[-+]?\d+[.,]\d+W$))?(?:(?:[-+]?\d+D)|(?:[-+]?\d+[.,]\d+D$))?(?:T(?=[\d+-])(?:(?:[-+]?\d+H)|(?:[-+]?\d+[.,]\d+H$))?(?:(?:[-+]?\d+M)|(?:[-+]?\d+[.,]\d+M$))?(?:[-+]?\d+(?:[.,]\d+)?S)?)??$/,Xd=/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/,On=e=>e?new RegExp(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-${e}[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$`):/^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/,Pk=On(4),Ek=On(6),Nk=On(7),em=/^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/,Ok=/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/,Ck=/^(([^<>()\[\]\\.,;:\s@"]+(\.[^<>()\[\]\\.,;:\s@"]+)*)|(".+"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/,gS=/^[^\s@"]{1,64}@[^\s@]{1,255}$/u,jk=gS,Ak=/^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/,Dk="^(?=[\\s\\S]*[\\p{Extended_Pictographic}\\p{Regional_Indicator}\\u20E3])[\\p{Extended_Pictographic}\\p{Emoji_Component}]+$";nm=/^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/,rm=/^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/,im=e=>{let t=nt(e??":");return new RegExp(`^(?:[0-9A-F]{2}${t}){5}[0-9A-F]{2}$|^(?:[0-9a-f]{2}${t}){5}[0-9a-f]{2}$`)},om=/^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/([0-9]|[1-2][0-9]|3[0-2])$/,am=/^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))\/(12[0-8]|1[01][0-9]|[1-9]?[0-9])$/,sm=/^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$/,cm=/^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{2,3})?$/,lm=/^(?=.{1,253}\.?$)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[-0-9a-zA-Z]{0,61}[0-9a-zA-Z])?)*\.?$/,um=/^(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/,Ro=/^https?$/,dm=/^\+[1-9]\d{6,14}$/,bs=/^\d(?:[ -]?\d){11,18}$/,mm=/^(?:AED|AFN|ALL|AMD|AOA|ARS|AUD|AWG|AZN|BAM|BBD|BDT|BHD|BIF|BMD|BND|BOB|BOV|BRL|BSD|BTN|BWP|BYN|BZD|CAD|CDF|CHE|CHF|CHW|CLF|CLP|CNY|COP|COU|CRC|CUP|CVE|CZK|DJF|DKK|DOP|DZD|EGP|ERN|ETB|EUR|FJD|FKP|GBP|GEL|GHS|GIP|GMD|GNF|GTQ|GYD|HKD|HNL|HTG|HUF|IDR|ILS|INR|IQD|IRR|ISK|JMD|JOD|JPY|KES|KGS|KHR|KMF|KPW|KRW|KWD|KYD|KZT|LAK|LBP|LKR|LRD|LSL|LYD|MAD|MDL|MGA|MKD|MMK|MNT|MOP|MRU|MUR|MVR|MWK|MXN|MXV|MYR|MZN|NAD|NGN|NIO|NOK|NPR|NZD|OMR|PAB|PEN|PGK|PHP|PKR|PLN|PYG|QAR|RON|RSD|RUB|RWF|SAR|SBD|SCR|SDG|SEK|SGD|SHP|SLE|SOS|SRD|SSP|STN|SVC|SYP|SZL|THB|TJS|TMT|TND|TOP|TRY|TTD|TWD|TZS|UAH|UGX|USD|USN|UYI|UYU|UYW|UZS|VED|VES|VND|VUV|WST|XAD|XAF|XAG|XAU|XBA|XBB|XBC|XBD|XCD|XCG|XDR|XOF|XPD|XPF|XPT|XSU|XTS|XUA|XXX|YER|ZAR|ZMW|ZWG)$/,_s=/^[A-Z]{2}(?!00|01|99)\d{2}[A-Z0-9]{11,30}$/,vS="(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))";pm=Uk(vS);gm=/^[\s\S]{0,}$/,vm=e=>{let t=e?`[\\s\\S]{${e?.minimum??0},${e?.maximum??""}}`:"[\\s\\S]*";return new RegExp(`^${t}$`)},Sm=/^-?\d+n?$/,To=/^-?\d+$/,It=/^-?\d+(?:\.\d+)?$/,bm=/^(?:true|false)$/i,_m=/^null$/i,ym=/^undefined$/i,$m=/^[^A-Z]*$/,zm=/^[^a-z]*$/,wm=/^[0-9a-fA-F]*$/;Lk=/^[0-9a-fA-F]{32}$/,Mk=Po(22,"=="),qk=Eo(22),Zk=/^[0-9a-fA-F]{40}$/,Vk=Po(27,"="),Fk=Eo(27),Hk=/^[0-9a-fA-F]{64}$/,Bk=Po(43,"="),Jk=Eo(43),Qk=/^[0-9a-fA-F]{96}$/,Kk=Po(64,""),Wk=Eo(64),Gk=/^[0-9a-fA-F]{128}$/,Yk=Po(86,"=="),Xk=Eo(86)});function $s(e,t,r){e.issues.length&&t.issues.push(...Ue(r,e.issues))}var ae,km,xm,ys,zs,ws,Im,Rm,Tm,Pm,Em,Nm,Om,Cm,jm,Nr,Am,Dm,Um,Lm,Mm,qm,Zm,Vm,Fm,Hm,ks=x(()=>{Qt();Cn();N();ae=S("$ZodCheck",(e,t)=>{var r;e._zod??(e._zod={}),e._zod.def=t,(r=e._zod).onattach??(r.onattach=[])}),km=e=>{let t=e.value;return!is(t)&&t.size!==void 0},xm=e=>{let t=e.value;return!is(t)&&t.length!==void 0},ys={number:"number",bigint:"bigint",object:"date"},zs=S("$ZodCheckLessThan",(e,t)=>{ae.init(e,t);let r=ys[typeof t.value];e._zod.check=o=>{(t.inclusive?o.value<=t.value:o.value<t.value)||o.issues.push({origin:ys[typeof o.value]??r,code:"too_big",maximum:typeof t.value=="object"?t.value.getTime():t.value,input:o.value,inclusive:t.inclusive,inst:e,continue:!t.abort})}}),ws=S("$ZodCheckGreaterThan",(e,t)=>{ae.init(e,t);let r=ys[typeof t.value];e._zod.check=o=>{(t.inclusive?o.value>=t.value:o.value>t.value)||o.issues.push({origin:ys[typeof o.value]??r,code:"too_small",minimum:typeof t.value=="object"?t.value.getTime():t.value,input:o.value,inclusive:t.inclusive,inst:e,continue:!t.abort})}}),Im=S("$ZodCheckMultipleOf",(e,t)=>{ae.init(e,t),e._zod.check=r=>{if(typeof r.value!=typeof t.value)throw new Error("Cannot mix number and bigint in multiple_of check.");(typeof r.value=="bigint"?t.value!==BigInt(0)&&r.value%t.value===BigInt(0):ho(r.value,t.value)===0)||r.issues.push({origin:typeof r.value,code:"not_multiple_of",divisor:t.value,input:r.value,inst:e,continue:!t.abort})}}),Rm=S("$ZodCheckNumberFormat",(e,t)=>{ae.init(e,t),t.format=t.format||"float64";let r=t.format?.includes("int"),o=r?"int":"number",[n,i]=So[t.format];e._zod.check=a=>{let s=a.value;if(r){if(!Number.isInteger(s)){a.issues.push({expected:o,format:t.format,code:"invalid_type",continue:!1,input:s,inst:e});return}if(!Number.isSafeInteger(s)){s>0?a.issues.push({input:s,code:"too_big",maximum:Number.MAX_SAFE_INTEGER,note:"Integers must be within the safe integer range.",inst:e,origin:o,inclusive:!0,continue:!t.abort}):a.issues.push({input:s,code:"too_small",minimum:Number.MIN_SAFE_INTEGER,note:"Integers must be within the safe integer range.",inst:e,origin:o,inclusive:!0,continue:!t.abort});return}}s<n&&a.issues.push({origin:"number",input:s,code:"too_small",minimum:n,inclusive:!0,inst:e,continue:!t.abort}),s>i&&a.issues.push({origin:"number",input:s,code:"too_big",maximum:i,inclusive:!0,inst:e,continue:!t.abort})}}),Tm=S("$ZodCheckBigIntFormat",(e,t)=>{ae.init(e,t);let[r,o]=bo[t.format];e._zod.check=n=>{let i=n.value;i<r&&n.issues.push({origin:"bigint",input:i,code:"too_small",minimum:r,inclusive:!0,inst:e,continue:!t.abort}),i>o&&n.issues.push({origin:"bigint",input:i,code:"too_big",maximum:o,inclusive:!0,inst:e,continue:!t.abort})}}),Pm=S("$ZodCheckMaxSize",(e,t)=>{var r;ae.init(e,t),(r=e._zod.def).when??(r.when=km),e._zod.check=o=>{let n=o.value;n.size<=t.maximum||o.issues.push({origin:yo(n),code:"too_big",maximum:t.maximum,inclusive:!0,input:n,inst:e,continue:!t.abort})}}),Em=S("$ZodCheckMinSize",(e,t)=>{var r;ae.init(e,t),(r=e._zod.def).when??(r.when=km),e._zod.check=o=>{let n=o.value;n.size>=t.minimum||o.issues.push({origin:yo(n),code:"too_small",minimum:t.minimum,inclusive:!0,input:n,inst:e,continue:!t.abort})}}),Nm=S("$ZodCheckSizeEquals",(e,t)=>{var r;ae.init(e,t),(r=e._zod.def).when??(r.when=km),e._zod.check=o=>{let n=o.value,i=n.size;if(i===t.size)return;let a=i>t.size;o.issues.push({origin:yo(n),...a?{code:"too_big",maximum:t.size}:{code:"too_small",minimum:t.size},inclusive:!0,exact:!0,input:o.value,inst:e,continue:!t.abort})}}),Om=S("$ZodCheckMaxLength",(e,t)=>{var r;ae.init(e,t),(r=e._zod.def).when??(r.when=xm),e._zod.check=o=>{let n=o.value,i=n.length;if((typeof n=="string"&&i>t.maximum?Nn(n):i)<=t.maximum)return;let s=$o(n);o.issues.push({origin:s,code:"too_big",maximum:t.maximum,inclusive:!0,input:n,inst:e,continue:!t.abort})}}),Cm=S("$ZodCheckMinLength",(e,t)=>{var r;ae.init(e,t),(r=e._zod.def).when??(r.when=xm),e._zod.check=o=>{let n=o.value,i=n.length;if((typeof n=="string"&&i>=t.minimum&&i<t.minimum*2?Nn(n):i)>=t.minimum)return;let s=$o(n);o.issues.push({origin:s,code:"too_small",minimum:t.minimum,inclusive:!0,input:n,inst:e,continue:!t.abort})}}),jm=S("$ZodCheckLengthEquals",(e,t)=>{var r;ae.init(e,t),(r=e._zod.def).when??(r.when=xm),e._zod.check=o=>{let n=o.value,i=n.length,a=typeof n=="string"&&i>=t.length&&i<=t.length*2?Nn(n):i;if(a===t.length)return;let s=$o(n),c=a>t.length;o.issues.push({origin:s,...c?{code:"too_big",maximum:t.length}:{code:"too_small",minimum:t.length},inclusive:!0,exact:!0,input:o.value,inst:e,continue:!t.abort})}}),Nr=S("$ZodCheckStringFormat",(e,t)=>{var r,o;ae.init(e,t),t.pattern?(r=e._zod).check??(r.check=n=>{t.pattern.lastIndex=0,!t.pattern.test(n.value)&&n.issues.push({origin:"string",code:"invalid_format",format:t.format,input:n.value,...t.pattern?{pattern:t.pattern.toString()}:{},inst:e,continue:!t.abort})}):(o=e._zod).check??(o.check=()=>{})}),Am=S("$ZodCheckRegex",(e,t)=>{Nr.init(e,t),e._zod.check=r=>{t.pattern.lastIndex=0,!t.pattern.test(r.value)&&r.issues.push({origin:"string",code:"invalid_format",format:"regex",input:r.value,pattern:t.pattern.toString(),inst:e,continue:!t.abort})}}),Dm=S("$ZodCheckLowerCase",(e,t)=>{t.pattern??(t.pattern=$m),Nr.init(e,t)}),Um=S("$ZodCheckUpperCase",(e,t)=>{t.pattern??(t.pattern=zm),Nr.init(e,t)}),Lm=S("$ZodCheckIncludes",(e,t)=>{ae.init(e,t);let r=nt(t.includes),o=new RegExp(typeof t.position=="number"?`^.{${t.position},}${r}`:r);t.pattern=o,e._zod.check=n=>{n.value.includes(t.includes,t.position)||n.issues.push({origin:"string",code:"invalid_format",format:"includes",includes:t.includes,input:n.value,inst:e,continue:!t.abort})}}),Mm=S("$ZodCheckStartsWith",(e,t)=>{ae.init(e,t);let r=new RegExp(`^${nt(t.prefix)}.*`);t.pattern??(t.pattern=r),e._zod.check=o=>{o.value.startsWith(t.prefix)||o.issues.push({origin:"string",code:"invalid_format",format:"starts_with",prefix:t.prefix,input:o.value,inst:e,continue:!t.abort})}}),qm=S("$ZodCheckEndsWith",(e,t)=>{ae.init(e,t);let r=new RegExp(`.*${nt(t.suffix)}$`);t.pattern??(t.pattern=r),e._zod.check=o=>{o.value.endsWith(t.suffix)||o.issues.push({origin:"string",code:"invalid_format",format:"ends_with",suffix:t.suffix,input:o.value,inst:e,continue:!t.abort})}});Zm=S("$ZodCheckProperty",(e,t)=>{ae.init(e,t),e._zod.check=r=>{let o=t.schema._zod.run({value:r.value[t.property],issues:[]},{});if(o instanceof Promise)return o.then(n=>$s(n,r,t.property));$s(o,r,t.property)}}),Vm=S("$ZodCheckProperties",(e,t)=>{ae.init(e,t),zo(e,Symbol.iterator,function*(){yield e});let r;e._zod.check=o=>{if(o.value==null){o.issues.push({expected:"object",code:"invalid_type",input:o.value,inst:e});return}r??(r=Reflect.ownKeys(t.shape).map(a=>[a,t.shape[a]]));let n=o.value,i;for(let[a,s]of r){let c=s._zod.run({value:n[a],issues:[]},{});c instanceof Promise?(i??(i=[]),i.push(c.then(l=>$s(l,o,a)))):$s(c,o,a)}if(i)return Promise.all(i).then(()=>{})}}),Fm=S("$ZodCheckMimeType",(e,t)=>{ae.init(e,t);let r=new Set(t.mime);e._zod.check=o=>{r.has(o.value.type)||o.issues.push({code:"invalid_value",values:t.mime,input:o.value.type,inst:e,continue:!t.abort})}}),Hm=S("$ZodCheckOverwrite",(e,t)=>{ae.init(e,t),e._zod.check=r=>{r.value=t.tx(r.value)}})});var jn,xs=x(()=>{jn=class{constructor(t=[],r={}){this.content=[],this.indent=0,this.args=t,this.closed=r}indented(t){this.indent+=1;try{t(this)}finally{this.indent-=1}}write(t){if(typeof t=="function"){t(this,{execution:"sync"}),t(this,{execution:"async"});return}let o=t.split(`
@@ -460,14 +670,312 @@ Fe={
   workspace:"",workspaces:[],
   state:{project:"Software Factory",sprint_id:"001",feature_title:"Idle \u2014 Waiting for sprint",gear:"FACTORY",phase:"IDLE",retry_count:0,max_retries:2,staging_branch:"factory/001-staging",base_branch:"main",nodes:{}},
   backlog:{sprints:[],stories:[],updated_at:""},
+  usage:{available:!1},
   recent_events:[],git_branches:[],branch_diff:{}
 },
 Re="",yt="",bi="orchestrator",Ua="story",Qv=!1,_t=!1,Kv=0,_d=null,hE=null,Da=null,Ye=null,Ma=!1,
 viewMode="kanban",userChoseView=!1,sprintFilter="ALL",selectedStoryId="",
+hudCollapsed=!1,usageMetric="fresh",usageLens="stage",usageFilter={kind:"all",value:"",label:""},selectedSessionId="",drawerFull=!1,quotaBudgets={},
 gE=pa.object({isError:pa.boolean().optional()}).passthrough();
 
 function H(e){return String(e??"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
 function La(e){let t=(e||"IDLE").toUpperCase();return t==="LIVE"?"st-live":t==="PASS"?"st-pass":t==="FAIL"?"st-fail":t==="READY"?"st-ready":t==="PENDING"?"st-pending":t==="SKIPPED"?"st-skipped":"st-idle"}
+
+function fmtTokens(n){
+  let v=Number(n);
+  if(!Number.isFinite(v))return"0";
+  let neg=v<0?"-":"",a=Math.abs(v);
+  if(a>=1e6)return neg+(a/1e6).toFixed(2).replace(/\.00$/,"")+"M";
+  if(a>=1e4)return neg+(a/1e3).toFixed(1).replace(/\.0$/,"")+"k";
+  if(a>=1e3)return neg+(a/1e3).toFixed(2).replace(/0$/,"").replace(/\.$/,"")+"k";
+  return neg+String(Math.round(a));
+}
+function fmtPct(n){
+  let v=Number(n);
+  return Number.isFinite(v)?v.toFixed(1)+"%":"0.0%";
+}
+function fmtDuration(sec){
+  let s=Math.max(0,Math.round(Number(sec)||0));
+  if(s<60)return s+"s";
+  let m=Math.floor(s/60),rs=s%60;
+  if(m<60)return rs?`${m}m ${rs}s`:`${m}m`;
+  return `${Math.floor(m/60)}h ${m%60}m`;
+}
+function pickMetric(obj,mode){
+  if(!obj||typeof obj!=="object")return 0;
+  if(mode==="total"){
+    if(obj.total_context!==void 0&&obj.total_context!==null)return Number(obj.total_context)||0;
+    if(obj.cumulative_total!==void 0&&obj.cumulative_total!==null)return Number(obj.cumulative_total)||0;
+    return(Number(obj.fresh_input)||0)+(Number(obj.cache_read)||0)+(Number(obj.output)||0);
+  }
+  if(obj.fresh_burn!==void 0&&obj.fresh_burn!==null)return Number(obj.fresh_burn)||0;
+  if(obj.cumulative_fresh!==void 0&&obj.cumulative_fresh!==null)return Number(obj.cumulative_fresh)||0;
+  return(Number(obj.fresh_input)||0)+(Number(obj.output)||0);
+}
+function sumMetrics(items,mode){
+  if(!Array.isArray(items))return 0;
+  return items.reduce((acc,it)=>acc+pickMetric(it,mode),0);
+}
+function heatColor(ratio,isRework){
+  if(isRework)return"var(--warn)";
+  let r=Math.max(0,Math.min(1,Number(ratio)||0));
+  if(r>=0.8)return"var(--err)";
+  if(r>=0.5)return"var(--warn)";
+  if(r>=0.2)return"var(--accent)";
+  return"var(--ok)";
+}
+function activityColor(act){
+  let k=String(act||"").toLowerCase();
+  if(k==="dev")return"var(--ch-dev)";
+  if(k==="test")return"var(--ch-test)";
+  if(k==="verify")return"var(--ch-verify)";
+  if(k==="review")return"var(--ch-review)";
+  if(k==="orchestration"||k==="orch")return"var(--ch-orch)";
+  return"var(--accent)";
+}
+function normUsage(raw){
+  if(!raw||typeof raw!=="object"||!raw.available){
+    return{available:!1,sprint_id:"",totals:{fresh_input:0,cache_read:0,output:0,fresh_burn:0,total_context:0,turns:0,cache_hit_pct:0,rework_tokens:0,rework_pct:0,story_points:0,tokens_per_point:0},by_stage:[],by_agent:[],by_model:[],by_activity:[],by_attempt:[],by_story:[],by_sprint:[],by_tool:[],timeline:[],turns_by_session:{},gates:[],model_windows:{}};
+  }
+  return{
+    available:!0,
+    sprint_id:String(raw.sprint_id||""),
+    totals:{fresh_input:0,cache_read:0,output:0,fresh_burn:0,total_context:0,turns:0,cache_hit_pct:0,rework_tokens:0,rework_pct:0,story_points:0,tokens_per_point:0,...(raw.totals||{})},
+    by_stage:Array.isArray(raw.by_stage)?raw.by_stage:[],
+    by_agent:Array.isArray(raw.by_agent)?raw.by_agent:[],
+    by_model:Array.isArray(raw.by_model)?raw.by_model:[],
+    by_activity:Array.isArray(raw.by_activity)?raw.by_activity:[],
+    by_attempt:Array.isArray(raw.by_attempt)?raw.by_attempt:[],
+    by_story:Array.isArray(raw.by_story)?raw.by_story:[],
+    by_sprint:Array.isArray(raw.by_sprint)?raw.by_sprint:[],
+    by_tool:Array.isArray(raw.by_tool)?raw.by_tool:[],
+    timeline:Array.isArray(raw.timeline)?raw.timeline:[],
+    turns_by_session:(raw.turns_by_session&&typeof raw.turns_by_session==="object")?raw.turns_by_session:{},
+    gates:Array.isArray(raw.gates)?raw.gates:[],
+    model_windows:(raw.model_windows&&typeof raw.model_windows==="object")?raw.model_windows:{}
+  };
+}
+function storyTotals(stories){
+  let list=Array.isArray(stories)?stories:[],
+      direct=0,allocated=0,total=0,points=0;
+  for(let s of list){
+    direct+=Number(s.direct)||0;
+    allocated+=Number(s.allocated)||0;
+    total+=Number(s.total)||((Number(s.direct)||0)+(Number(s.allocated)||0));
+    points+=Number(s.points)||0;
+  }
+  return{direct,allocated,total,points,tokens_per_point:points>0?Math.round(total/points):0};
+}
+function topContextJumps(turns,n){
+  let limit=Number(n)>0?Number(n):5;
+  if(!Array.isArray(turns))return[];
+  return turns.slice().sort((a,b)=>(Number(b.delta_input)||0)-(Number(a.delta_input)||0)).slice(0,limit);
+}
+function filterUsage(u,flt){
+  let f=flt||{kind:"all",value:""},agents=u.by_agent||[],stories=u.by_story||[],stages=u.by_stage||[];
+  if(!f.kind||f.kind==="all"||!f.value)return{agents,stories,stages};
+  if(f.kind==="node"){
+    return{
+      agents:agents.filter(a=>a.node===f.value),
+      stories:stories.filter(s=>s.node===f.value),
+      stages:stages.filter(s=>s.node===f.value)
+    };
+  }
+  if(f.kind==="activity"){
+    let actAgents=agents.filter(a=>String(a.activity||"").toLowerCase()===String(f.value).toLowerCase()),
+        actNodes=new Set(actAgents.map(a=>a.node));
+    return{
+      agents:actAgents,
+      stories:stories.filter(s=>actNodes.has(s.node)),
+      stages:stages.filter(s=>actNodes.has(s.node))
+    };
+  }
+  if(f.kind==="story"){
+    let match=stories.filter(s=>s.story_id===f.value),
+        nodeSet=new Set(match.map(s=>s.node));
+    return{
+      agents:agents.filter(a=>nodeSet.has(a.node)),
+      stories:match,
+      stages:stages.filter(s=>nodeSet.has(s.node))
+    };
+  }
+  if(f.kind==="session"){
+    let sess=agents.filter(a=>a.session_id===f.value),
+        nodeSet=new Set(sess.map(a=>a.node));
+    return{
+      agents:sess,
+      stories:stories.filter(s=>nodeSet.has(s.node)),
+      stages:stages.filter(s=>nodeSet.has(s.node))
+    };
+  }
+  if(f.kind==="sprint"){
+    return{
+      agents:f.value===u.sprint_id?agents:[],
+      stories:stories.filter(s=>s.sprint_id===f.value),
+      stages:f.value===u.sprint_id?stages:[]
+    };
+  }
+  return{agents,stories,stages};
+}
+function scaleStoryForMetric(st,u,mode){
+  let d=Number(st.direct)||0,al=Number(st.allocated)||0,tot=Number(st.total)||(d+al);
+  if(mode!=="total")return{direct:d,allocated:al,total:tot,tpp:Number(st.tokens_per_point)||(st.points>0?Math.round(tot/st.points):0)};
+  let stage=(u.by_stage||[]).find(x=>x.node===st.node),
+      dRatio=stage&&stage.fresh_burn>0?(stage.total_context/stage.fresh_burn):((u.totals&&u.totals.fresh_burn>0)?(u.totals.total_context/u.totals.fresh_burn):1),
+      gRatio=(u.totals&&u.totals.fresh_burn>0)?(u.totals.total_context/u.totals.fresh_burn):1,
+      sd=Math.round(d*dRatio),sa=Math.round(al*gRatio),stTot=sd+sa;
+  return{direct:sd,allocated:sa,total:stTot,tpp:st.points>0?Math.round(stTot/st.points):0};
+}
+function gateValueForMetric(g,u,mode){
+  if(mode!=="total")return Number(g.fresh_burn)||0;
+  let stage=(u.by_stage||[]).find(x=>x.node===g.node);
+  return stage?Number(stage.total_context)||0:Number(g.fresh_burn)||0;
+}
+function makeMetrics(fi,cr,out,turns){
+  let fresh=fi+out,tot=fi+cr+out,den=fi+cr;
+  return{fresh_input:fi,cache_read:cr,output:out,fresh_burn:fresh,total_context:tot,turns,cache_hit_pct:den>0?Math.round(cr*1000/den)/10:0};
+}
+function allocateProRata(totalAmt,stories){
+  if(!stories.length)return[];
+  let totalPts=stories.reduce((a,s)=>a+Math.max(0,Number(s.points)||0),0),
+      alloc=stories.map(s=>totalPts>0?Math.floor(totalAmt*Math.max(0,Number(s.points)||0)/totalPts):Math.floor(totalAmt/stories.length)),
+      rem=totalAmt-alloc.reduce((a,v)=>a+v,0);
+  if(rem!==0){
+    let best=0;
+    for(let i=1;i<stories.length;i++){
+      if((Number(stories[i].points)||0)>(Number(stories[best].points)||0))best=i;
+    }
+    alloc[best]+=rem;
+  }
+  return alloc;
+}
+function buildDemoUsage(phase,stories,nodes){
+  let activePhase=String(phase||"DONE").toUpperCase(),
+      runningNode=activePhase==="PLANNING"?"orchestrator":activePhase==="FOUNDATION"?"foundation":activePhase==="WORKERS"?"worker_2":activePhase==="VERIFY_AND_TEST"?"tester":activePhase==="EVALUATION"?"evaluator":"",
+      baseDefs=[
+        {session_id:"orch-demo-001",role:"Orchestrator",type_name:"orchestrator",model:"Carbon (High)",model_raw:"gemini-4-carbon-high",node:"orchestrator",activity:"Orchestration",attempt:1,status:runningNode==="orchestrator"?"RUNNING":"DONE",started_at:"2026-04-12T10:00:00Z",ended_at:"2026-04-12T10:18:40Z",duration_s:1120,is_orchestrator:!0,phase:"PLANNING",fi:[4800,3200,2600,2100,1900,1600],cr:[0,4500,9800,16200,21400,26800],out:[1100,720,580,640,490,820],tools:[["read_file","write_file"],["invoke_subagent"],["invoke_subagent"],["run_command"],["send_message"],["run_command"]]},
+        {session_id:"fnd-demo-002",role:"Foundation",type_name:"factory-worker",model:"Hydrogen (High)",model_raw:"gemini-4-hydrogen-high",node:"foundation",activity:"Dev",attempt:1,status:runningNode==="foundation"?"RUNNING":"DONE",started_at:"2026-04-12T10:02:10Z",ended_at:"2026-04-12T10:06:30Z",duration_s:260,is_orchestrator:!1,phase:"FOUNDATION",fi:[4200,5100,3400,2900,1800],cr:[0,4100,12400,18900,24200],out:[920,1640,1180,680,410],tools:[["read_file"],["edit_file","write_file"],["write_file"],["run_command"],["run_command"]]},
+        {session_id:"w1-demo-003",role:"Worker 1 (429)",type_name:"factory-worker",model:"Hydrogen (High)",model_raw:"gemini-4-hydrogen-high",node:"worker_1",activity:"Dev",attempt:1,status:"FAILED",started_at:"2026-04-12T10:06:40Z",ended_at:"2026-04-12T10:08:25Z",duration_s:105,is_orchestrator:!1,phase:"WORKERS",fi:[5600,6800,4900],cr:[0,5400,11900],out:[740,1260,180],tools:[["read_file","read_file"],["write_file"],["run_command"]]},
+        {session_id:"w1-demo-004",role:"Worker 1 (Retry)",type_name:"factory-worker",model:"Hydrogen (High)",model_raw:"gemini-4-hydrogen-high",node:"worker_1",activity:"Dev",attempt:2,status:"RESUMED",started_at:"2026-04-12T10:08:50Z",ended_at:"2026-04-12T10:13:15Z",duration_s:265,is_orchestrator:!1,phase:"REWORK",fi:[3600,2900,2200,1900,1400],cr:[18500,26400,33100,39200,44600],out:[980,1420,1110,720,460],tools:[["read_file"],["edit_file"],["edit_file"],["run_command"],["send_message"]]},
+        {session_id:"w2-demo-005",role:"Worker 2",type_name:"factory-worker",model:"Hydrogen (High)",model_raw:"gemini-4-hydrogen-high",node:"worker_2",activity:"Dev",attempt:1,status:runningNode==="worker_2"?"RUNNING":"DONE",started_at:"2026-04-12T10:06:45Z",ended_at:"2026-04-12T10:12:05Z",duration_s:320,is_orchestrator:!1,phase:"WORKERS",fi:[4400,7200,3100,2700,1600,1300],cr:[0,4300,15200,21800,27100,31400],out:[860,1890,1340,950,510,390],tools:[["read_file"],["write_file","write_file"],["edit_file"],["run_command"],["run_command"],["send_message"]]},
+        {session_id:"ver-demo-006",role:"Verifier",type_name:"factory-verifier",model:"Hydrogen (Medium)",model_raw:"gemini-4-hydrogen-medium",node:"verifier",activity:"Verify",attempt:1,status:"DONE",started_at:"2026-04-12T10:13:20Z",ended_at:"2026-04-12T10:14:55Z",duration_s:95,is_orchestrator:!1,phase:"VERIFY_AND_TEST",fi:[5200,3900,1800,1100],cr:[0,5100,12400,16800],out:[320,410,260,380],tools:[["run_command"],["run_command"],["read_file"],["send_message"]]},
+        {session_id:"tst-demo-007",role:"Tester",type_name:"factory-tester",model:"Hydrogen (High)",model_raw:"gemini-4-hydrogen-high",node:"tester",activity:"Test",attempt:1,status:runningNode==="tester"?"RUNNING":"DONE",started_at:"2026-04-12T10:13:22Z",ended_at:"2026-04-12T10:16:10Z",duration_s:168,is_orchestrator:!1,phase:"VERIFY_AND_TEST",fi:[4900,8400,3800,2300,1500],cr:[0,4800,18100,26900,33400],out:[610,1240,840,520,440],tools:[["read_file"],["run_command","read_file"],["run_command"],["write_file"],["send_message"]]},
+        {session_id:"ev-demo-008",role:"Evaluator",type_name:"factory-evaluator",model:"Carbon (Medium)",model_raw:"gemini-4-carbon-medium",node:"evaluator",activity:"Review",attempt:1,status:runningNode==="evaluator"?"RUNNING":"DONE",started_at:"2026-04-12T10:16:15Z",ended_at:"2026-04-12T10:18:20Z",duration_s:125,is_orchestrator:!1,phase:"EVALUATION",fi:[6400,5200,2900,1400],cr:[0,6200,16400,24800],out:[420,560,640,590],tools:[["read_file","read_file"],["run_command"],["read_file"],["send_message"]]}
+      ],
+      turnsBySession={},
+      allTurns=[],
+      byAgent=[],
+      toolMap={};
+  for(let d of baseDefs){
+    let fiSum=0,crSum=0,outSum=0,tList=[],baseMs=Date.parse(d.started_at),stepMs=Math.max(15000,Math.round((d.duration_s*1000)/d.fi.length)),prevTools=[],prevFi=0;
+    for(let i=0;i<d.fi.length;i++){
+      let fi=d.fi[i],cr=d.cr[i],out=d.out[i],tools=d.tools[i]||[],ts=new Date(baseMs+i*stepMs).toISOString();
+      fiSum+=fi;crSum+=cr;outSum+=out;
+      let delta=i===0?fi:(fi-prevFi);
+      tList.push({turn:i+1,ts,fresh_input:fi,cache_read:cr,output:out,delta_input:delta,tools});
+      allTurns.push({ts,fresh:fi+out,total:fi+cr+out,phase:d.phase});
+      if(prevTools.length){
+        let each=Math.floor(fi/prevTools.length),rem=fi-each*prevTools.length;
+        for(let j=0;j<prevTools.length;j++){
+          let tn=prevTools[j];
+          if(!toolMap[tn])toolMap[tn]={tool:tn,calls:0,fresh_input:0};
+          toolMap[tn].fresh_input+=each+(j===0?rem:0);
+        }
+      }
+      for(let tn of tools){
+        if(!toolMap[tn])toolMap[tn]={tool:tn,calls:0,fresh_input:0};
+        toolMap[tn].calls+=1;
+      }
+      prevTools=tools;prevFi=fi;
+    }
+    turnsBySession[d.session_id]=tList;
+    let m=makeMetrics(fiSum,crSum,outSum,tList.length);
+    byAgent.push({session_id:d.session_id,role:d.role,type_name:d.type_name,model:d.model,model_raw:d.model_raw,node:d.node,activity:d.activity,attempt:d.attempt,status:d.status,started_at:d.started_at,ended_at:d.ended_at,duration_s:d.duration_s,is_orchestrator:d.is_orchestrator,...m});
+  }
+  byAgent.sort((a,b)=>b.fresh_burn-a.fresh_burn);
+  let nodeAcc={},modelAcc={},actAcc={},attAcc={};
+  const addAcc=(map,key,meta,a)=>{
+    if(!map[key])map[key]={...meta,fresh_input:0,cache_read:0,output:0,turns:0};
+    map[key].fresh_input+=a.fresh_input;map[key].cache_read+=a.cache_read;map[key].output+=a.output;map[key].turns+=a.turns;
+  };
+  let totFi=0,totCr=0,totOut=0,totTurns=0,reworkTok=0;
+  for(let a of byAgent){
+    totFi+=a.fresh_input;totCr+=a.cache_read;totOut+=a.output;totTurns+=a.turns;
+    if(a.attempt>1)reworkTok+=a.fresh_burn;
+    let spec=yd.find(x=>x.id===a.node)||{id:a.node,label:a.node,stage:""};
+    addAcc(nodeAcc,a.node,{node:a.node,label:spec.label,stage:spec.stage},a);
+    addAcc(modelAcc,a.model,{model:a.model,model_raw:a.model_raw},a);
+    addAcc(actAcc,a.activity,{activity:a.activity},a);
+    let attLbl=a.attempt===1?"First pass":`Retry ${a.attempt-1}`;
+    addAcc(attAcc,String(a.attempt),{attempt:a.attempt,label:attLbl},a);
+  }
+  let fin=obj=>({...obj,...makeMetrics(obj.fresh_input,obj.cache_read,obj.output,obj.turns)});
+  let byStage=yd.filter(x=>nodeAcc[x.id]).map(x=>fin(nodeAcc[x.id]));
+  let byModel=Object.values(modelAcc).map(fin).sort((a,b)=>b.fresh_burn-a.fresh_burn);
+  let actOrder=["Dev","Test","Verify","Review","Orchestration"];
+  let byActivity=actOrder.filter(k=>actAcc[k]).map(k=>fin(actAcc[k]));
+  let byAttempt=Object.values(attAcc).map(fin).sort((a,b)=>a.attempt-b.attempt);
+  let totM=makeMetrics(totFi,totCr,totOut,totTurns);
+  let sprintStories=(Array.isArray(stories)?stories:[]).filter(s=>s.sprint_id==="001");
+  if(!sprintStories.length)sprintStories=(Array.isArray(stories)?stories:[]);
+  let storyDirect=sprintStories.map(()=>0),storyNodeSet=new Set();
+  let groupedByNode={};
+  sprintStories.forEach((s,i)=>{
+    if(!groupedByNode[s.node])groupedByNode[s.node]=[];
+    groupedByNode[s.node].push(i);
+  });
+  for(let [nd,idxs] of Object.entries(groupedByNode)){
+    if(nodeAcc[nd]&&!["orchestrator","verifier","tester","evaluator","trunk_check","staging_merge"].includes(nd)){
+      storyNodeSet.add(nd);
+      let ndFresh=nodeAcc[nd].fresh_input+nodeAcc[nd].output;
+      let parts=allocateProRata(ndFresh,idxs.map(i=>sprintStories[i]));
+      idxs.forEach((si,pi)=>{storyDirect[si]+=parts[pi];});
+    }
+  }
+  let sharedFresh=byAgent.filter(a=>!storyNodeSet.has(a.node)).reduce((acc,a)=>acc+a.fresh_burn,0),
+      allocParts=allocateProRata(sharedFresh,sprintStories),
+      byStory=sprintStories.map((s,i)=>{
+        let direct=storyDirect[i],allocated=allocParts[i]||0,total=direct+allocated,pts=Number(s.points)||0;
+        return{story_id:s.id||s.story_id,title:s.title,sprint_id:s.sprint_id||"001",points:pts,node:s.node,direct,allocated,total,tokens_per_point:pts>0?Math.round(total/pts):0,status:s.column||s.status||"BACKLOG"};
+      }),
+      totalPts=byStory.reduce((a,s)=>a+s.points,0),
+      tpp=totalPts>0?Math.round(totM.fresh_burn/totalPts):0;
+  let actFresh=k=>(actAcc[k]?(actAcc[k].fresh_input+actAcc[k].output):0);
+  let bySprint=[
+    {sprint_id:"000",title:"Sprint 000: Bootstrap",dev:112400,test:31800,verify:16200,review:22400,orchestration:29600,fresh_burn:212400,total_context:1184000,story_points:14,tokens_per_point:15171,rework_tokens:38200},
+    {sprint_id:"001",title:"Sprint 001: Security & Diag",dev:actFresh("Dev"),test:actFresh("Test"),verify:actFresh("Verify"),review:actFresh("Review"),orchestration:actFresh("Orchestration"),fresh_burn:totM.fresh_burn,total_context:totM.total_context,story_points:totalPts,tokens_per_point:tpp,rework_tokens:reworkTok}
+  ];
+  allTurns.sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
+  let cumF=0,cumT=0;
+  let timeline=allTurns.map(t=>{cumF+=t.fresh;cumT+=t.total;return{ts:t.ts,cumulative_fresh:cumF,cumulative_total:cumT,phase:t.phase};});
+  let byTool=Object.values(toolMap).sort((a,b)=>b.fresh_input-a.fresh_input);
+  let stageFresh=id=>{let s=byStage.find(x=>x.node===id);return s?s.fresh_burn:0};
+  let gates=[
+    {node:"verifier",fresh_burn:stageFresh("verifier"),defects_caught:1},
+    {node:"tester",fresh_burn:stageFresh("tester"),defects_caught:2},
+    {node:"evaluator",fresh_burn:stageFresh("evaluator"),defects_caught:1}
+  ];
+  return{
+    available:!0,
+    sprint_id:"001",
+    totals:{...totM,rework_tokens:reworkTok,rework_pct:totM.fresh_burn>0?Math.round(reworkTok*1000/totM.fresh_burn)/10:0,story_points:totalPts,tokens_per_point:tpp},
+    by_stage:byStage,
+    by_agent:byAgent,
+    by_model:byModel,
+    by_activity:byActivity,
+    by_attempt:byAttempt,
+    by_story:byStory,
+    by_sprint:bySprint,
+    by_tool:byTool,
+    timeline,
+    turns_by_session:turnsBySession,
+    gates,
+    model_windows:{"Carbon (High)":1000000,"Carbon (Medium)":1000000,"Hydrogen (High)":1000000,"Hydrogen (Medium)":1000000}
+  };
+}
+var sfUsageApi={fmtTokens,fmtPct,fmtDuration,pickMetric,sumMetrics,heatColor,activityColor,normUsage,storyTotals,topContextJumps,filterUsage,scaleStoryForMetric,gateValueForMetric,makeMetrics,allocateProRata,buildDemoUsage};
+if(typeof globalThis!=="undefined")globalThis.__sfUsage=sfUsageApi;
+if(typeof window!=="undefined")window.__sfUsage=sfUsageApi;
 
 function normalizeClientState(e){
   let raw=e&&typeof e==="object"?e:{},
@@ -600,8 +1108,9 @@ function vE(e){
   return{
     workspace:Re||Fe.workspace||"/demo/workspace",
     workspaces:Fe.workspaces,
-    state:{project:Fe.state?.project||"ExpenseTracker",sprint_id:"001",feature_title:"Demo Simulation: 8-Stage Pipeline",gear:"FACTORY",phase:r,retry_count:0,max_retries:2,staging_branch:"factory/001-staging",base_branch:"main",updated_at:new Date().toISOString(),nodes},
+    state:{project:Fe.state?.project||"ExpenseTracker",sprint_id:"001",feature_title:"Demo Simulation: 8-Stage Pipeline",gear:"FACTORY",phase:r,retry_count:1,max_retries:2,staging_branch:"factory/001-staging",base_branch:"main",updated_at:new Date().toISOString(),nodes},
     backlog:{sprints:Fe.backlog?.sprints||[{id:"001",title:"Sprint 001"}],stories:simStories,updated_at:new Date().toISOString()},
+    usage:buildDemoUsage(r,simStories,nodes),
     recent_events:[
       {ts:"21:55:01Z",node:"orchestrator",branch:"main",tool:"write_file",target:".factory/specs/001-foundation.md",status:"OK"},
       {ts:"21:55:15Z",node:"worker_1",branch:"factory/001-w1-encrypted-db",tool:"run_command",target:"./gradlew testDebugUnitTest",status:"OK"},
@@ -751,9 +1260,813 @@ function renderKanban(e){
   });
 }
 
+function openUsageDrill(kind,value,label){
+  usageFilter={kind:kind||"all",value:value||"",label:label||value||""};
+  if(kind==="session"&&value)selectedSessionId=value;
+  Ua="usage";
+  Dt();
+}
+
+function tipAttr(text){
+  return text?` data-tip="${H(text)}"`:"";
+}
+
+function renderUsageHud(e){
+  let hud=document.getElementById("usage-hud");
+  if(!hud)return;
+  let u=normUsage(e.usage),
+      mode=usageMetric,
+      tot=u.totals,
+      modeLbl=mode==="total"?"Total Context":"Fresh Burn",
+      pillTxt=!u.available?"NO DATA":_t?"DEMO":"LIVE",
+      pillCls=!u.available?"status-pill":_t?"status-pill st-ready":"status-pill st-pass",
+      kpis=[
+        {lbl:"Fresh Burn",val:u.available?fmtTokens(tot.fresh_burn):"\u2014",warn:!1},
+        {lbl:"Total Context",val:u.available?fmtTokens(tot.total_context):"\u2014",warn:!1},
+        {lbl:"Cache Hit %",val:u.available?fmtPct(tot.cache_hit_pct):"\u2014",warn:!1},
+        {lbl:"Turns",val:u.available?String(tot.turns):"\u2014",warn:!1},
+        {lbl:"Rework %",val:u.available?fmtPct(tot.rework_pct):"\u2014",warn:u.available&&Number(tot.rework_pct)>0},
+        {lbl:"Tokens/Point",val:u.available&&tot.story_points>0?`${fmtTokens(tot.tokens_per_point)}/pt`:"\u2014",warn:!1}
+      ];
+  let bodyHtml="";
+  if(!hudCollapsed){
+    if(!u.available){
+      bodyHtml=`<div class="usage-empty"><strong>No usage data yet</strong><span>Token telemetry loads automatically from session transcripts during a Factory sprint, or click <em>Demo Simulation</em> to preview all charts.</span></div>`;
+    }else if(usageLens==="stage"){
+      bodyHtml=renderLensStage(u,mode);
+    }else if(usageLens==="agent"){
+      bodyHtml=renderLensAgent(u,mode);
+    }else if(usageLens==="activity"){
+      bodyHtml=renderLensActivity(u,mode);
+    }else if(usageLens==="story"){
+      bodyHtml=renderLensStory(u,mode);
+    }else{
+      bodyHtml=renderLensSprint(u,mode);
+    }
+  }
+  hud.innerHTML=`<div class="usage-hud-bar">
+    <div class="usage-hud-left">
+      <button type="button" id="usage-hud-toggle" class="hud-toggle-btn" aria-expanded="${!hudCollapsed}">${hudCollapsed?"\u25B6":"\u25BC"} Token Usage</button>
+      <span class="${pillCls}">${H(pillTxt)}</span>
+      <div id="usage-kpis" class="usage-kpis">
+        ${kpis.map(k=>`<span class="kpi-chip ${k.warn?"kpi-warn":""}"><span class="kpi-lbl">${H(k.lbl)}</span><span class="kpi-val">${H(k.val)}</span></span>`).join("")}
+      </div>
+    </div>
+    <div class="usage-hud-right">
+      <div id="usage-metric-toggle" class="seg-toggle" role="group" aria-label="Token Metric">
+        <button type="button" class="seg-btn ${mode==="fresh"?"active":""}" data-metric="fresh">Fresh Burn</button>
+        <button type="button" class="seg-btn ${mode==="total"?"active":""}" data-metric="total">Total Context</button>
+      </div>
+      <div class="seg-toggle" role="group" aria-label="Usage Lens">
+        <button type="button" class="lens-btn ${usageLens==="stage"?"active":""}" data-lens="stage">By Stage</button>
+        <button type="button" class="lens-btn ${usageLens==="agent"?"active":""}" data-lens="agent">By Agent</button>
+        <button type="button" class="lens-btn ${usageLens==="activity"?"active":""}" data-lens="activity">By Activity</button>
+        <button type="button" class="lens-btn ${usageLens==="story"?"active":""}" data-lens="story">By Story</button>
+        <button type="button" class="lens-btn ${usageLens==="sprint"?"active":""}" data-lens="sprint">By Sprint</button>
+      </div>
+    </div>
+  </div>
+  ${hudCollapsed?"":`<div class="usage-hud-body" data-metric-view="${mode}">${bodyHtml}</div>`}`;
+
+  let tgl=document.getElementById("usage-hud-toggle");
+  tgl&&tgl.addEventListener("click",()=>{hudCollapsed=!hudCollapsed;renderUsageHud(Wv())});
+  hud.querySelectorAll("#usage-metric-toggle .seg-btn").forEach(btn=>{
+    btn.addEventListener("click",()=>{
+      usageMetric=btn.dataset.metric==="total"?"total":"fresh";
+      Dt();
+    });
+  });
+  hud.querySelectorAll(".lens-btn").forEach(btn=>{
+    btn.addEventListener("click",()=>{
+      usageLens=btn.dataset.lens||"stage";
+      if(hudCollapsed)hudCollapsed=!1;
+      renderUsageHud(Wv());
+    });
+  });
+  hud.querySelectorAll("[data-drill-kind]").forEach(el=>{
+    el.addEventListener("click",()=>{
+      openUsageDrill(el.dataset.drillKind,el.dataset.drillVal,el.dataset.drillLabel);
+    });
+  });
+}
+
+function renderLensStage(u,mode){
+  let rows=u.by_stage||[];
+  if(!rows.length)return'<div class="usage-empty"><strong>No stage usage yet</strong></div>';
+  let maxVal=Math.max(1,...rows.map(r=>pickMetric(r,mode))),
+      W=920,rowH=21,padL=190,padR=115,plotW=W-padL-padR,Hgt=rows.length*rowH+18;
+  let bars=rows.map((r,i)=>{
+    let y=6+i*rowH,fi=Number(r.fresh_input)||0,out=Number(r.output)||0,cr=mode==="total"?(Number(r.cache_read)||0):0,
+        tot=pickMetric(r,mode),
+        wCr=cr/maxVal*plotW,wFi=fi/maxVal*plotW,wOut=out/maxVal*plotW,
+        tip=`${r.label||r.node}\nFresh In: ${fmtTokens(fi)} | Output: ${fmtTokens(out)}\nCache Read: ${fmtTokens(r.cache_read)} (${fmtPct(r.cache_hit_pct)})\nTurns: ${r.turns}`;
+    return `<g class="svg-click" data-drill-kind="node" data-drill-val="${H(r.node)}" data-drill-label="${H(r.label||r.node)}"${tipAttr(tip)}>
+      <text x="${padL-8}" y="${y+13}" text-anchor="end" class="svg-lbl">${H(r.label||r.node)}</text>
+      <rect x="${padL}" y="${y+3}" width="${plotW}" height="12" rx="3" fill="var(--bg2)" />
+      ${cr>0?`<rect x="${padL}" y="${y+3}" width="${wCr.toFixed(1)}" height="12" rx="2" fill="var(--ch-cache)" />`:""}
+      <rect x="${(padL+wCr).toFixed(1)}" y="${y+3}" width="${wFi.toFixed(1)}" height="12" fill="var(--ch-fresh)" />
+      <rect x="${(padL+wCr+wFi).toFixed(1)}" y="${y+3}" width="${wOut.toFixed(1)}" height="12" rx="2" fill="var(--ch-out)" />
+      <text x="${padL+plotW+8}" y="${y+13}" class="svg-val">${H(fmtTokens(tot))} \u00b7 ${r.turns}t</text>
+      <title>${H(tip)}</title>
+    </g>`;
+  }).join("");
+  return `<svg class="usage-svg" viewBox="0 0 ${W} ${Hgt}" style="max-width:1100px">${bars}</svg>
+  <div class="chart-legend">
+    ${mode==="total"?'<span class="leg-item"><span class="leg-sw" style="background:var(--ch-cache)"></span>Cache Read</span>':""}
+    <span class="leg-item"><span class="leg-sw" style="background:var(--ch-fresh)"></span>Fresh Input</span>
+    <span class="leg-item"><span class="leg-sw" style="background:var(--ch-out)"></span>Output</span>
+    <span class="muted">\u00b7 Click any stage bar to drill into Token Usage</span>
+  </div>`;
+}
+
+function renderLensAgent(u,mode){
+  let rows=(u.by_agent||[]).slice().sort((a,b)=>pickMetric(b,mode)-pickMetric(a,mode));
+  if(!rows.length)return'<div class="usage-empty"><strong>No agent sessions recorded</strong></div>';
+  let maxVal=Math.max(1,...rows.map(r=>pickMetric(r,mode)));
+  let html=rows.map(a=>{
+    let st=String(a.status||"DONE").toUpperCase(),
+        stCls=st==="FAILED"?"st-chip-failed":st==="RESUMED"?"st-chip-resumed":st==="RUNNING"?"st-chip-running":"st-chip-done",
+        rowCls=st==="FAILED"?"agent-row is-failed":st==="RESUMED"?"agent-row is-resumed":"agent-row",
+        attLbl=Number(a.attempt)>1?`Retry ${a.attempt-1}`:"Attempt 1",
+        tot=pickMetric(a,mode),
+        fiPct=(Number(a.fresh_input)||0)/maxVal*100,
+        outPct=(Number(a.output)||0)/maxVal*100,
+        crPct=mode==="total"?(Number(a.cache_read)||0)/maxVal*100:0,
+        lbl=`${a.role||a.type_name||a.node} \u00b7 ${a.model||"?"} \u00b7 ${attLbl}`,
+        tip=`${lbl} [${st}]\nFresh In: ${fmtTokens(a.fresh_input)} | Output: ${fmtTokens(a.output)}\nCache Read: ${fmtTokens(a.cache_read)} (${fmtPct(a.cache_hit_pct)})\nTurns: ${a.turns} | Duration: ${fmtDuration(a.duration_s)}`;
+    return `<button type="button" class="${rowCls}" data-drill-kind="session" data-drill-val="${H(a.session_id)}" data-drill-label="${H(lbl)}"${tipAttr(tip)}>
+      <span class="agent-id">
+        ${a.is_orchestrator?'<span class="orch-tag">ORCH</span>':""}
+        <span class="st-chip ${stCls}">${H(st)}</span>
+        <span title="${H(lbl)}" style="overflow:hidden;text-overflow:ellipsis">${H(lbl)}</span>
+      </span>
+      <span class="agent-bar-track">
+        ${crPct>0?`<span class="agent-bar-seg" style="width:${crPct.toFixed(1)}%;background:var(--ch-cache)"></span>`:""}
+        <span class="agent-bar-seg" style="width:${fiPct.toFixed(1)}%;background:var(--ch-fresh)"></span>
+        <span class="agent-bar-seg" style="width:${outPct.toFixed(1)}%;background:var(--ch-out)"></span>
+      </span>
+      <span class="agent-tok">${H(fmtTokens(tot))}</span>
+      <span class="agent-meta">${a.turns}t \u00b7 ${H(fmtPct(a.cache_hit_pct))}</span>
+    </button>`;
+  }).join("");
+  return `<div class="agent-lb">${html}</div>`;
+}
+
+function renderLensActivity(u,mode){
+  let rows=u.by_activity||[];
+  if(!rows.length)return'<div class="usage-empty"><strong>No activity breakdown yet</strong></div>';
+  let total=Math.max(1,sumMetrics(rows,mode)),
+      cx=76,cy=76,rad=54,circ=2*Math.PI*rad,off=0;
+  let segs=rows.map(a=>{
+    let val=pickMetric(a,mode),frac=val/total,dash=frac*circ,col=activityColor(a.activity),
+        tip=`${a.activity}: ${fmtTokens(val)} (${fmtPct(frac*100)})\nTurns: ${a.turns} | Cache: ${fmtPct(a.cache_hit_pct)}`,
+        el=`<circle class="svg-click" cx="${cx}" cy="${cy}" r="${rad}" fill="none" stroke="${col}" stroke-width="20" stroke-dasharray="${dash.toFixed(2)} ${(circ-dash).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 ${cx} ${cy})" data-drill-kind="activity" data-drill-val="${H(a.activity)}" data-drill-label="${H(a.activity)}"${tipAttr(tip)}><title>${H(tip)}</title></circle>`;
+    off+=dash;
+    return el;
+  }).join("");
+  let barW=640,xOff=0;
+  let stackedBar=rows.map(a=>{
+    let val=pickMetric(a,mode),w=val/total*barW,col=activityColor(a.activity),
+        tip=`${a.activity}: ${fmtTokens(val)} (${fmtPct(val/total*100)})`,
+        el=`<rect class="svg-click" x="${xOff.toFixed(1)}" y="4" width="${Math.max(1,w).toFixed(1)}" height="22" fill="${col}" data-drill-kind="activity" data-drill-val="${H(a.activity)}" data-drill-label="${H(a.activity)}"${tipAttr(tip)}><title>${H(tip)}</title></rect>`;
+    xOff+=w;
+    return el;
+  }).join("");
+  let sprintBars=(u.by_sprint||[]).slice(-4).map(sp=>{
+    let parts=[
+      {k:"Dev",v:Number(sp.dev)||0},
+      {k:"Test",v:Number(sp.test)||0},
+      {k:"Verify",v:Number(sp.verify)||0},
+      {k:"Review",v:Number(sp.review)||0},
+      {k:"Orchestration",v:Number(sp.orchestration)||0}
+    ],
+    spSum=Math.max(1,parts.reduce((acc,p)=>acc+p.v,0)),
+    scale=mode==="total"&&sp.fresh_burn>0?(sp.total_context/sp.fresh_burn):1,
+    sx=0;
+    return `<div style="display:grid;grid-template-columns:130px 1fr 74px;gap:8px;align-items:center;margin-top:5px">
+      <span class="svg-lbl" style="font-size:10px;color:var(--fg1)">${H(sp.sprint_id)} \u00b7 ${H((sp.title||"").replace(/^Sprint \w+:\s*/i,""))}</span>
+      <svg class="usage-svg" viewBox="0 0 400 12" style="height:12px">${parts.map(p=>{let w=p.v/spSum*400,t=`${sp.sprint_id} ${p.k}: ${fmtTokens(Math.round(p.v*scale))}`,r=`<rect x="${sx.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="12" fill="${activityColor(p.k)}"${tipAttr(t)}><title>${H(t)}</title></rect>`;sx+=w;return r;}).join("")}</svg>
+      <span class="agent-tok">${H(fmtTokens(mode==="total"?sp.total_context:sp.fresh_burn))}</span>
+    </div>`;
+  }).join("");
+  let legend=rows.map(a=>{
+    let val=pickMetric(a,mode);
+    return `<button type="button" class="crumb-btn" style="display:inline-flex;align-items:center;gap:5px" data-drill-kind="activity" data-drill-val="${H(a.activity)}" data-drill-label="${H(a.activity)}">
+      <span class="leg-sw" style="background:${activityColor(a.activity)}"></span>${H(a.activity)}: <strong style="font-family:var(--mono)">${H(fmtTokens(val))}</strong> (${H(fmtPct(val/total*100))})
+    </button>`;
+  }).join("");
+  return `<div class="act-layout">
+    <svg class="usage-svg" viewBox="0 0 152 152" style="width:152px;height:152px">
+      <circle cx="${cx}" cy="${cy}" r="${rad}" fill="none" stroke="var(--bg2)" stroke-width="20" />
+      ${segs}
+      <text x="${cx}" y="${cy-2}" text-anchor="middle" class="svg-val" style="font-size:13px">${H(fmtTokens(total))}</text>
+      <text x="${cx}" y="${cy+13}" text-anchor="middle" class="svg-lbl">${mode==="total"?"Total ctx":"Fresh burn"}</text>
+    </svg>
+    <div>
+      <div class="sub-hd">Activity Split (${mode==="total"?"Total Context":"Fresh Burn"})</div>
+      <svg class="usage-svg" viewBox="0 0 ${barW} 30" style="max-width:740px">${stackedBar}</svg>
+      <div class="chart-legend" style="margin:6px 0 8px">${legend}</div>
+      ${sprintBars?`<div class="sub-hd">By Sprint</div>${sprintBars}`:""}
+    </div>
+  </div>`;
+}
+
+function renderLensStory(u,mode){
+  let rows=u.by_story||[];
+  if(!rows.length)return'<div class="usage-empty"><strong>No story allocations yet</strong><span>Add stories to .factory/backlog.json to see direct vs shared story cost.</span></div>';
+  let scaled=rows.map(s=>({s,m:scaleStoryForMetric(s,u,mode)})),
+      maxTot=Math.max(1,...scaled.map(x=>x.m.total)),
+      maxTpp=Math.max(1,...scaled.map(x=>x.m.tpp)),
+      W=940,rowH=24,padL=230,padR=145,plotW=W-padL-padR,Hgt=scaled.length*rowH+18;
+  let bars=scaled.map(({s,m},i)=>{
+    let y=6+i*rowH,wDir=m.direct/maxTot*plotW,wAll=m.allocated/maxTot*plotW,
+        col=heatColor(m.tpp/maxTpp,!1),
+        tip=`${s.story_id}: ${s.title} (${s.points} pt)\nDirect: ${fmtTokens(m.direct)} | Shared (pro-rata): ${fmtTokens(m.allocated)}\nTotal: ${fmtTokens(m.total)} | ${fmtTokens(m.tpp)}/pt${mode==="total"?" (cache-scaled)":""}`;
+    return `<g class="svg-click" data-drill-kind="story" data-drill-val="${H(s.story_id)}" data-drill-label="${H(s.story_id)}"${tipAttr(tip)}>
+      <text x="${padL-8}" y="${y+15}" text-anchor="end" class="svg-lbl">${H(s.story_id)} (${s.points}pt) ${H(String(s.title||"").slice(0,22))}</text>
+      <rect x="${padL}" y="${y+4}" width="${plotW}" height="14" rx="3" fill="var(--bg2)" />
+      <rect x="${padL}" y="${y+4}" width="${wDir.toFixed(1)}" height="14" rx="2" fill="${col}" />
+      ${wAll>0?`<rect x="${(padL+wDir).toFixed(1)}" y="${y+4}" width="${wAll.toFixed(1)}" height="14" rx="2" fill="${col}" fill-opacity="0.35" stroke="${col}" stroke-dasharray="3 2" stroke-width="1" />`:""}
+      <text x="${padL+plotW+8}" y="${y+15}" class="svg-val">${H(fmtTokens(m.total))} \u00b7 ${H(fmtTokens(m.tpp))}/pt</text>
+      <title>${H(tip)}</title>
+    </g>`;
+  }).join("");
+  return `<svg class="usage-svg" viewBox="0 0 ${W} ${Hgt}" style="max-width:1100px">${bars}</svg>
+  <div class="chart-legend">
+    <span class="leg-item"><span class="leg-sw" style="background:var(--accent)"></span>Direct (worker slice)</span>
+    <span class="leg-item"><span class="leg-sw" style="background:var(--accent);opacity:0.35;border:1px dashed var(--accent)"></span>Shared (pro-rata by pts)</span>
+    <span class="leg-item">Heat: <span class="leg-sw" style="background:var(--ok)"></span>low \u2192 <span class="leg-sw" style="background:var(--warn)"></span>mid \u2192 <span class="leg-sw" style="background:var(--err)"></span>high tok/pt</span>
+  </div>`;
+}
+
+function renderLensSprint(u,mode){
+  let rows=u.by_sprint||[];
+  if(!rows.length)return'<div class="usage-empty"><strong>No sprint history yet</strong></div>';
+  let vals=rows.map(sp=>{
+    let sum=mode==="total"?Number(sp.total_context)||0:Number(sp.fresh_burn)||0,
+        scale=mode==="total"&&sp.fresh_burn>0?(sp.total_context/sp.fresh_burn):1,
+        tpp=sp.story_points>0?Math.round(sum/sp.story_points):Number(sp.tokens_per_point)||0;
+    return{sp,sum,scale,tpp};
+  });
+  let maxBar=Math.max(1,...vals.map(v=>v.sum)),
+      maxTpp=Math.max(1,...vals.map(v=>v.tpp)),
+      W=760,Hgt=165,padL=56,padR=60,padT=18,padB=32,plotW=W-padL-padR,plotH=Hgt-padT-padB,
+      slotW=plotW/Math.max(1,vals.length),barW=Math.min(72,slotW*0.52);
+  let cols=vals.map(({sp,sum,scale,tpp},i)=>{
+    let cx=padL+i*slotW+slotW/2,bx=cx-barW/2,yBot=padT+plotH,
+        segs=[["Dev",sp.dev],["Test",sp.test],["Verify",sp.verify],["Review",sp.review],["Orchestration",sp.orchestration]],
+        rects=segs.map(([k,rawV])=>{
+          let sv=Math.round((Number(rawV)||0)*scale),h=sv/maxBar*plotH;
+          yBot-=h;
+          return h>0?`<rect x="${bx.toFixed(1)}" y="${yBot.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="${activityColor(k)}" />`:"";
+        }).join(""),
+        tip=`${sp.sprint_id}: ${sp.title||""}\n${mode==="total"?"Total Context":"Fresh Burn"}: ${fmtTokens(sum)} | Rework: ${fmtTokens(sp.rework_tokens)}\nPoints: ${sp.story_points} | ${fmtTokens(tpp)}/pt`;
+    return `<g class="svg-click" data-drill-kind="sprint" data-drill-val="${H(sp.sprint_id)}" data-drill-label="${H("Sprint "+sp.sprint_id)}"${tipAttr(tip)}>
+      ${rects}
+      <text x="${cx}" y="${Hgt-14}" text-anchor="middle" class="svg-lbl">${H(sp.sprint_id)}</text>
+      <text x="${cx}" y="${Math.max(11,yBot-4).toFixed(1)}" text-anchor="middle" class="svg-val">${H(fmtTokens(sum))}</text>
+      <title>${H(tip)}</title>
+    </g>`;
+  }).join("");
+  let pts=vals.map(({tpp},i)=>{
+    let cx=padL+i*slotW+slotW/2,py=padT+plotH-(tpp/maxTpp*plotH*0.85);
+    return{x:cx,y:py,tpp};
+  });
+  let line=pts.length>1?`<polyline fill="none" stroke="var(--err)" stroke-width="2" points="${pts.map(p=>`${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")}" />`:"";
+  let dots=pts.map(p=>`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="var(--err)" stroke="var(--bg1)" stroke-width="1.5"><title>${H(fmtTokens(p.tpp))}/pt</title></circle>`).join("");
+  return `<svg class="usage-svg" viewBox="0 0 ${W} ${Hgt}" style="max-width:860px">
+    <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT+plotH}" class="svg-axis" />
+    <line x1="${padL}" y1="${padT+plotH}" x2="${W-padR}" y2="${padT+plotH}" class="svg-axis" />
+    <text x="${padL-6}" y="${padT+6}" text-anchor="end" class="svg-lbl">${H(fmtTokens(maxBar))}</text>
+    <text x="${W-padR+6}" y="${padT+6}" class="svg-lbl" style="fill:var(--err)">${H(fmtTokens(maxTpp))}/pt</text>
+    ${cols}${line}${dots}
+  </svg>
+  <div class="chart-legend">
+    ${["Dev","Test","Verify","Review","Orchestration"].map(k=>`<span class="leg-item"><span class="leg-sw" style="background:${activityColor(k)}"></span>${k}</span>`).join("")}
+    <span class="leg-item"><span class="leg-sw" style="background:var(--err)"></span>Tokens / Point line</span>
+  </div>`;
+}
+
+function renderCatalogCharts(u,mode){
+  const card=(attr,title,sub,body)=>`<div class="chart-card" ${attr}>
+    <div class="chart-card-hd"><span class="chart-card-title">${H(title)}</span><span class="chart-card-sub">${H(sub)}</span></div>
+    ${body}
+  </div>`;
+  const empty='<div class="muted" style="font-size:10px;padding:12px 0;text-align:center">No data available</div>';
+
+  // 1. Rework tax waterfall
+  let c1=empty;
+  if(u.by_attempt.length){
+    let steps=u.by_attempt.map(a=>({lbl:a.label||`Attempt ${a.attempt}`,val:pickMetric(a,mode),isRetry:Number(a.attempt)>1})),
+        total=steps.reduce((s,x)=>s+x.val,0),maxV=Math.max(1,total),
+        W=320,Hgt=120,padL=14,padR=14,padT=18,padB=24,plotW=W-padL-padR,plotH=Hgt-padT-padB,
+        slot=plotW/(steps.length+1),bw=Math.min(48,slot*0.64),cum=0;
+    let els=steps.map((st,i)=>{
+      let h=st.val/maxV*plotH,y=padT+plotH-(cum+st.val)/maxV*plotH,x=padL+i*slot+(slot-bw)/2,
+          col=st.isRetry?"var(--warn)":"var(--ch-fresh)",
+          tip=`${st.lbl}: ${fmtTokens(st.val)}`;
+      cum+=st.val;
+      return `<g${tipAttr(tip)}><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2,h).toFixed(1)}" rx="2" fill="${col}" /><text x="${(x+bw/2).toFixed(1)}" y="${Math.max(10,y-4).toFixed(1)}" text-anchor="middle" class="svg-val">${H(fmtTokens(st.val))}</text><text x="${(x+bw/2).toFixed(1)}" y="${Hgt-7}" text-anchor="middle" class="svg-lbl">${H(st.lbl)}</text></g>`;
+    }).join("");
+    let tx=padL+steps.length*slot+(slot-bw)/2,th=total/maxV*plotH,ty=padT+plotH-th;
+    els+=`<g${tipAttr("Total: "+fmtTokens(total))}><rect x="${tx.toFixed(1)}" y="${ty.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2,th).toFixed(1)}" rx="2" fill="var(--accent)" /><text x="${(tx+bw/2).toFixed(1)}" y="${Math.max(10,ty-4).toFixed(1)}" text-anchor="middle" class="svg-val">${H(fmtTokens(total))}</text><text x="${(tx+bw/2).toFixed(1)}" y="${Hgt-7}" text-anchor="middle" class="svg-lbl">Total</text></g>`;
+    c1=`<svg class="usage-svg" viewBox="0 0 ${W} ${Hgt}"><line x1="${padL}" y1="${padT+plotH}" x2="${W-padR}" y2="${padT+plotH}" class="svg-axis" />${els}</svg>`;
+  }
+
+  // 2. Cumulative burn timeline with phase bands
+  let c2=empty;
+  if(u.timeline.length){
+    let tl=u.timeline,vals=tl.map(t=>pickMetric(t,mode)),maxV=Math.max(1,...vals),
+        W=320,Hgt=120,padL=38,padR=10,padT=14,padB=22,plotW=W-padL-padR,plotH=Hgt-padT-padB,
+        n=tl.length,xAt=i=>padL+(n===1?plotW/2:i/(n-1)*plotW),yAt=v=>padT+plotH-(v/maxV*plotH);
+    let bands=[],bStart=0;
+    for(let i=1;i<=n;i++){
+      if(i===n||tl[i].phase!==tl[bStart].phase){
+        let x1=xAt(bStart),x2=xAt(i-1)+(n===1?20:(plotW/Math.max(1,n-1)*0.5));
+        x2=Math.min(padL+plotW,x2);
+        let ph=String(tl[bStart].phase||"").replace(/_/g," "),
+            phShort=ph==="VERIFY AND TEST"?"QA":ph==="PLANNING"?"Plan":ph==="FOUNDATION"?"Found":ph==="WORKERS"?"Build":ph==="EVALUATION"?"Rev":ph==="REWORK"?"Rwk":ph.slice(0,5);
+        if(bands.length%2===0)bands.push(`<rect x="${x1.toFixed(1)}" y="${padT}" width="${Math.max(2,x2-x1).toFixed(1)}" height="${plotH}" fill="var(--ch-band)" />`);
+        if(x2-x1>=22)bands.push(`<text x="${((x1+x2)/2).toFixed(1)}" y="${padT+9}" text-anchor="middle" class="svg-lbl" style="font-size:8px">${H(phShort)}</text>`);
+        bStart=i;
+      }
+    }
+    let linePts=tl.map((t,i)=>`${xAt(i).toFixed(1)},${yAt(vals[i]).toFixed(1)}`).join(" "),
+        areaPts=`${xAt(0).toFixed(1)},${padT+plotH} ${linePts} ${xAt(n-1).toFixed(1)},${padT+plotH}`;
+    c2=`<svg class="usage-svg" viewBox="0 0 ${W} ${Hgt}">
+      ${bands.join("")}
+      <line x1="${padL}" y1="${padT+plotH}" x2="${padL+plotW}" y2="${padT+plotH}" class="svg-axis" />
+      <text x="${padL-4}" y="${padT+8}" text-anchor="end" class="svg-lbl">${H(fmtTokens(maxV))}</text>
+      <polygon points="${areaPts}" fill="var(--ch-fresh)" fill-opacity="0.18" />
+      <polyline points="${linePts}" fill="none" stroke="var(--ch-fresh)" stroke-width="2" />
+      <text x="${padL}" y="${Hgt-6}" class="svg-lbl">Start</text>
+      <text x="${padL+plotW}" y="${Hgt-6}" text-anchor="end" class="svg-lbl">Now (${H(fmtTokens(vals[n-1]))})</text>
+    </svg>`;
+  }
+
+  // 3. Cache efficiency by agent
+  let c3=empty;
+  if(u.by_agent.length){
+    let rows=u.by_agent.slice().sort((a,b)=>(Number(b.cache_hit_pct)||0)-(Number(a.cache_hit_pct)||0)),
+        W=320,rowH=16,padL=108,padR=42,plotW=W-padL-padR,Hgt=rows.length*rowH+8;
+    let els=rows.map((a,i)=>{
+      let y=4+i*rowH,pct=Math.max(0,Math.min(100,Number(a.cache_hit_pct)||0)),
+          col=pct>=70?"var(--ok)":pct>=40?"var(--warn)":"var(--err)",
+          nm=(a.role||a.node||"").slice(0,16),
+          tip=`${a.role} (${a.status})\nCache Hit: ${fmtPct(pct)}\nCache Read: ${fmtTokens(a.cache_read)} | Fresh In: ${fmtTokens(a.fresh_input)}`;
+      return `<g${tipAttr(tip)}><text x="${padL-5}" y="${y+11}" text-anchor="end" class="svg-lbl" style="font-size:9px">${H(nm)}</text><rect x="${padL}" y="${y+3}" width="${plotW}" height="9" rx="2" fill="var(--bg2)" /><rect x="${padL}" y="${y+3}" width="${(pct/100*plotW).toFixed(1)}" height="9" rx="2" fill="${col}" /><text x="${padL+plotW+4}" y="${y+11}" class="svg-val" style="font-size:9px">${H(fmtPct(pct))}</text></g>`;
+    }).join("");
+    c3=`<svg class="usage-svg" viewBox="0 0 ${W} ${Hgt}">${els}</svg>`;
+  }
+
+  // 4. Cost-per-story-point scatter
+  let c4=empty;
+  if(u.by_story.length){
+    let pts=u.by_story.map(s=>({s,m:scaleStoryForMetric(s,u,mode)})),
+        maxX=Math.max(5,...pts.map(p=>Number(p.s.points)||0))+1,
+        maxY=Math.max(1000,...pts.map(p=>p.m.total))*1.18,
+        avgTpp=pts.reduce((a,p)=>a+p.s.points,0)>0?(pts.reduce((a,p)=>a+p.m.total,0)/pts.reduce((a,p)=>a+p.s.points,0)):0,
+        W=320,Hgt=124,padL=42,padR=14,padT=14,padB=24,plotW=W-padL-padR,plotH=Hgt-padT-padB,
+        xAt=v=>padL+v/maxX*plotW,yAt=v=>padT+plotH-v/maxY*plotH,
+        refY2=yAt(Math.min(maxY,avgTpp*maxX));
+    let dots=pts.map(({s,m})=>{
+      let isOut=avgTpp>0&&m.tpp>avgTpp*1.35,col=isOut?"var(--err)":"var(--ch-fresh)",
+          cx=xAt(s.points||0),cy=yAt(m.total),
+          tip=`${s.story_id}: ${s.points}pt \u00b7 ${fmtTokens(m.total)} (${fmtTokens(m.tpp)}/pt)${isOut?" [OUTLIER]":""}`;
+      return `<g${tipAttr(tip)}><circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="5" fill="${col}" fill-opacity="0.88" stroke="var(--bg1)" stroke-width="1" /><text x="${cx.toFixed(1)}" y="${Math.max(10,cy-7).toFixed(1)}" text-anchor="middle" class="svg-lbl" style="font-size:8.5px">${H(s.story_id)}</text></g>`;
+    }).join("");
+    c4=`<svg class="usage-svg" viewBox="0 0 ${W} ${Hgt}">
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT+plotH}" class="svg-axis" />
+      <line x1="${padL}" y1="${padT+plotH}" x2="${padL+plotW}" y2="${padT+plotH}" class="svg-axis" />
+      <line x1="${padL}" y1="${padT+plotH}" x2="${xAt(maxX).toFixed(1)}" y2="${refY2.toFixed(1)}" stroke="var(--warn)" stroke-dasharray="4 3" stroke-width="1.2" />
+      <text x="${padL-4}" y="${padT+7}" text-anchor="end" class="svg-lbl">${H(fmtTokens(maxY))}</text>
+      <text x="${padL+plotW/2}" y="${Hgt-5}" text-anchor="middle" class="svg-lbl">Story Points (avg ${H(fmtTokens(avgTpp))}/pt)</text>
+      ${dots}
+    </svg>`;
+  }
+
+  // 5. Context growth curve vs window
+  let c5=empty;
+  let sessEntries=Object.entries(u.turns_by_session||{}).filter(([,ts])=>Array.isArray(ts)&&ts.length);
+  if(sessEntries.length){
+    let defaultWin=1000000,palette=["var(--ch-dev)","var(--ch-test)","var(--ch-verify)","var(--ch-review)","var(--ch-orch)","var(--err)"];
+    let maxTurns=Math.max(2,...sessEntries.map(([,ts])=>ts.length)),
+        maxCtx=0,minWin=defaultWin;
+    for(let [sid,ts] of sessEntries){
+      let ag=u.by_agent.find(a=>a.session_id===sid),win=(ag&&u.model_windows[ag.model])||defaultWin;
+      if(win<minWin)minWin=win;
+      for(let t of ts){let ctx=(Number(t.fresh_input)||0)+(Number(t.cache_read)||0);if(ctx>maxCtx)maxCtx=ctx;}
+    }
+    let showWin=maxCtx>=minWin*0.25,yMax=showWin?Math.max(minWin*1.08,maxCtx*1.12):Math.max(10000,maxCtx*1.25),
+        W=320,Hgt=124,padL=42,padR=10,padT=14,padB=22,plotW=W-padL-padR,plotH=Hgt-padT-padB,
+        xAt=i=>padL+(i/Math.max(1,maxTurns-1))*plotW,yAt=v=>padT+plotH-(Math.min(yMax,v)/yMax*plotH);
+    let lines=sessEntries.slice(0,6).map(([sid,ts],idx)=>{
+      let ag=u.by_agent.find(a=>a.session_id===sid),col=palette[idx%palette.length],
+          pts=ts.map((t,i)=>`${xAt(i).toFixed(1)},${yAt((Number(t.fresh_input)||0)+(Number(t.cache_read)||0)).toFixed(1)}`).join(" "),
+          peak=Math.max(...ts.map(t=>(Number(t.fresh_input)||0)+(Number(t.cache_read)||0))),
+          win=(ag&&u.model_windows[ag.model])||defaultWin,
+          tip=`${ag?ag.role:sid}: peak ${fmtTokens(peak)} / ${fmtTokens(win)} (${fmtPct(peak/win*100)})`;
+      return `<polyline points="${pts}" fill="none" stroke="${col}" stroke-width="1.6"${tipAttr(tip)}><title>${H(tip)}</title></polyline>`;
+    }).join("");
+    let winLine=showWin?`<line x1="${padL}" y1="${yAt(minWin).toFixed(1)}" x2="${padL+plotW}" y2="${yAt(minWin).toFixed(1)}" stroke="var(--err)" stroke-dasharray="4 3" stroke-width="1" />`:"";
+    c5=`<svg class="usage-svg" viewBox="0 0 ${W} ${Hgt}">
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT+plotH}" class="svg-axis" />
+      <line x1="${padL}" y1="${padT+plotH}" x2="${padL+plotW}" y2="${padT+plotH}" class="svg-axis" />
+      ${winLine}
+      <text x="${padL-4}" y="${padT+8}" text-anchor="end" class="svg-lbl">${H(fmtTokens(yMax))}</text>
+      <text x="${padL+plotW}" y="${padT+9}" text-anchor="end" class="svg-lbl" style="fill:var(--warn)">Peak ${H(fmtPct(maxCtx/minWin*100))} of ${H(fmtTokens(minWin))}</text>
+      ${lines}
+      <text x="${padL+plotW/2}" y="${Hgt-5}" text-anchor="middle" class="svg-lbl">Turn #</text>
+    </svg>`;
+  }
+
+  // 6. Output-to-input ratio
+  let c6=empty;
+  if(u.by_agent.length){
+    let rows=u.by_agent.map(a=>{
+      let den=mode==="total"?Math.max(1,(Number(a.fresh_input)||0)+(Number(a.cache_read)||0)):Math.max(1,Number(a.fresh_input)||0);
+      return{a,ratio:(Number(a.output)||0)/den};
+    }).sort((x,y)=>y.ratio-x.ratio),
+    maxR=Math.max(0.05,...rows.map(r=>r.ratio)),W=320,rowH=16,padL=108,padR=42,plotW=W-padL-padR,Hgt=rows.length*rowH+8;
+    c6=`<svg class="usage-svg" viewBox="0 0 ${W} ${Hgt}">${rows.map(({a,ratio},i)=>{
+      let y=4+i*rowH,tip=`${a.role} (${a.activity}): ${(ratio*100).toFixed(1)}% out/in`;
+      return `<g${tipAttr(tip)}><text x="${padL-5}" y="${y+11}" text-anchor="end" class="svg-lbl" style="font-size:9px">${H((a.role||a.node||"").slice(0,16))}</text><rect x="${padL}" y="${y+3}" width="${plotW}" height="9" rx="2" fill="var(--bg2)" /><rect x="${padL}" y="${y+3}" width="${(ratio/maxR*plotW).toFixed(1)}" height="9" rx="2" fill="${activityColor(a.activity)}" /><text x="${padL+plotW+4}" y="${y+11}" class="svg-val" style="font-size:9px">${ratio.toFixed(2)}x</text></g>`;
+    }).join("")}</svg>`;
+  }
+
+  // 7. Quota burn-down by model tier (in-memory editable budget)
+  let c7=empty;
+  if(u.by_model.length){
+    let rows=u.by_model.map(m=>{
+      let key=`${mode}:${m.model}`,used=pickMetric(m,mode),defBudget=mode==="total"?2000000:200000;
+      let budget=Number(quotaBudgets[key])>0?Number(quotaBudgets[key]):defBudget,
+          pct=Math.min(100,used/budget*100),rem=budget-used,
+          col=pct>=85?"var(--err)":pct>=65?"var(--warn)":"var(--ok)";
+      return `<div class="quota-row">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${H(m.model)}">${H(m.model)}</span>
+        <input type="number" min="1000" step="10000" class="quota-input" data-quota-key="${H(key)}" value="${Math.round(budget)}" aria-label="Budget for ${H(m.model)}" />
+        <div class="hbar-track"><div class="hbar-fill" style="width:${pct.toFixed(1)}%;background:${col}"></div></div>
+        <span class="svg-val" style="text-align:right;font-size:9.5px;color:${rem<0?"var(--err)":"var(--fg0)"}">${rem<0?"OVER":H(fmtPct(pct))}</span>
+      </div>`;
+    }).join("");
+    c7=`<div style="display:flex;flex-direction:column;gap:5px">${rows}<div class="muted" style="font-size:9px">Edit tier budget (in-memory only, resets on reload)</div></div>`;
+  }
+
+  // 8. Failed-agent cost
+  let failed=u.by_agent.filter(a=>String(a.status||"").toUpperCase()==="FAILED"),
+      resumed=u.by_agent.filter(a=>String(a.status||"").toUpperCase()==="RESUMED"),
+      totMetric=Math.max(1,pickMetric(u.totals,mode)),
+      c8="";
+  if(!failed.length){
+    c8=`<div class="callout-ok">\u2713 0 wasted tokens from failed sessions${resumed.length?` \u00b7 ${resumed.length} warm resumed`:""}</div>`;
+  }else{
+    let fw=failed.reduce((acc,a)=>acc+pickMetric(a,mode),0);
+    c8=`<div style="font-size:10.5px;margin-bottom:5px"><strong style="color:var(--err)">${H(fmtTokens(fw))}</strong> wasted (${H(fmtPct(fw/totMetric*100))} of sprint) across ${failed.length} failed agent(s)</div>`+
+      failed.map(a=>`<div class="tier-row" style="grid-template-columns:1fr 72px 52px"><span style="color:var(--err)">${H(a.role)} \u00b7 ${H(a.model)}</span><span class="svg-val" style="text-align:right">${H(fmtTokens(pickMetric(a,mode)))}</span><span class="muted" style="text-align:right">${a.turns}t</span></div>`).join("")+
+      (resumed.length?`<div class="muted" style="font-size:9.5px;margin-top:4px">${resumed.length} warm-context resumed session(s): ${H(fmtTokens(sumMetrics(resumed,mode)))}</div>`:"");
+  }
+
+  // 9. Gate efficiency
+  let c9=empty;
+  if(u.gates.length){
+    let maxG=Math.max(1,...u.gates.map(g=>gateValueForMetric(g,u,mode)));
+    c9=u.gates.map(g=>{
+      let val=gateValueForMetric(g,u,mode),dc=Number(g.defects_caught)||0,
+          tpd=dc>0?`${fmtTokens(Math.round(val/dc))}/def`:"clean pass";
+      return `<div class="tier-row" style="grid-template-columns:72px 1fr 64px 64px">
+        <span style="text-transform:capitalize">${H(g.node)}</span>
+        <div class="hbar-track"><div class="hbar-fill" style="width:${(val/maxG*100).toFixed(1)}%;background:${activityColor(g.node==="verifier"?"Verify":g.node==="tester"?"Test":"Review")}"></div></div>
+        <span class="svg-val" style="text-align:right;font-size:9.5px">${H(fmtTokens(val))}</span>
+        <span class="muted" style="text-align:right;font-size:9px">${dc}d \u00b7 ${H(tpd)}</span>
+      </div>`;
+    }).join("");
+  }
+
+  // 10. Retry heat strip sprint x stage
+  let c10=empty;
+  if(u.by_sprint.length){
+    let cols=["orchestrator","foundation","worker_1","worker_2","worker_3","verifier","tester","evaluator"],
+        short=["S1","S2","3A","3B","3C","5A","5B","S6"],
+        gridCols=`grid-template-columns: 40px repeat(${cols.length}, minmax(0, 1fr))`;
+    let hdr=`<div class="heat-grid" style="${gridCols}"><span class="muted"></span>${short.map(s=>`<span class="muted" style="text-align:center">${s}</span>`).join("")}</div>`;
+    let body=u.by_sprint.map(sp=>{
+      let cells=cols.map(nd=>{
+        let retries=0,rwTok=0;
+        if(sp.sprint_id===u.sprint_id){
+          let ags=u.by_agent.filter(a=>a.node===nd&&Number(a.attempt)>1);
+          retries=ags.length;rwTok=ags.reduce((acc,a)=>acc+pickMetric(a,mode),0);
+        }else if(sp.rework_tokens>0&&(nd==="worker_1"||nd==="worker_2")){
+          rwTok=Math.round(sp.rework_tokens/2);retries=1;
+        }
+        let bg=retries>0?`rgba(210,153,34,${Math.min(0.75,0.28+retries*0.22)})`:"var(--bg2)",
+            lbl=retries>0?`${retries}r`:`\u00b7`,
+            tip=`Sprint ${sp.sprint_id} ${nd}: ${retries} retry (${fmtTokens(rwTok)})`;
+        return `<div class="heat-cell" style="background:${bg}"${tipAttr(tip)}>${lbl}</div>`;
+      }).join("");
+      return `<div class="heat-grid" style="${gridCols};margin-top:3px"><span class="svg-lbl">${H(sp.sprint_id)}</span>${cells}</div>`;
+    }).join("");
+    c10=hdr+body;
+  }
+
+  // 11. Tool cost ranking
+  let c11=empty;
+  if(u.by_tool.length){
+    let top=u.by_tool.slice(0,8),maxT=Math.max(1,...top.map(t=>Number(t.fresh_input)||0));
+    c11=top.map(t=>{
+      let fi=Number(t.fresh_input)||0,calls=Number(t.calls)||0,avg=calls>0?Math.round(fi/calls):0;
+      return `<div class="tier-row" style="grid-template-columns:96px 1fr 58px 46px"${tipAttr(`${t.tool}: ${fmtTokens(fi)} fresh in, ${calls} calls (${fmtTokens(avg)}/call)`)}>
+        <span style="font-family:var(--mono);font-size:9.5px;overflow:hidden;text-overflow:ellipsis">${H(t.tool)}</span>
+        <div class="hbar-track"><div class="hbar-fill" style="width:${(fi/maxT*100).toFixed(1)}%;background:var(--ch-fresh)"></div></div>
+        <span class="svg-val" style="text-align:right;font-size:9.5px">${H(fmtTokens(fi))}</span>
+        <span class="muted" style="text-align:right;font-size:9px">${calls}c</span>
+      </div>`;
+    }).join("");
+  }
+
+  // 12. Orchestrator vs workers share per sprint
+  let c12=empty;
+  if(u.by_sprint.length){
+    c12=u.by_sprint.map(sp=>{
+      let scale=mode==="total"&&sp.fresh_burn>0?(sp.total_context/sp.fresh_burn):1,
+          orch=Math.round((Number(sp.orchestration)||0)*scale),
+          work=Math.round(((Number(sp.dev)||0)+(Number(sp.test)||0)+(Number(sp.verify)||0)+(Number(sp.review)||0))*scale),
+          sum=Math.max(1,orch+work),oPct=orch/sum*100,wPct=100-oPct;
+      return `<div style="margin-bottom:6px"${tipAttr(`Sprint ${sp.sprint_id}: Orch ${fmtPct(oPct)} (${fmtTokens(orch)}) vs Workers ${fmtPct(wPct)} (${fmtTokens(work)})`)}>
+        <div style="display:flex;justify-content:space-between;font-size:9.5px;margin-bottom:2px"><span>${H(sp.sprint_id)}</span><span>Orch ${H(fmtPct(oPct))} \u00b7 Work ${H(fmtPct(wPct))}</span></div>
+        <div class="hbar-track" style="height:12px">
+          <div class="hbar-fill" style="width:${oPct.toFixed(1)}%;background:var(--ch-orch)"></div>
+          <div class="hbar-fill" style="width:${wPct.toFixed(1)}%;background:var(--ch-dev)"></div>
+        </div>
+      </div>`;
+    }).join("")+`<div class="chart-legend"><span class="leg-item"><span class="leg-sw" style="background:var(--ch-orch)"></span>Orchestrator</span><span class="leg-item"><span class="leg-sw" style="background:var(--ch-dev)"></span>Workers &amp; Gates</span></div>`;
+  }
+
+  return `<div class="chart-grid">
+    ${card('data-chart="rework-waterfall"',"1. Rework Tax Waterfall",mode==="total"?"total ctx":"fresh burn",c1)}
+    ${card('data-chart="burn-timeline"',"2. Cumulative Burn Timeline","phase bands",c2)}
+    ${card('data-chart="cache-efficiency"',"3. Cache Efficiency by Agent","hit %",c3)}
+    ${card('data-chart="cost-scatter"',"4. Cost-per-Story-Point Scatter","pts vs tokens",c4)}
+    ${card('data-chart="context-curve"',"5. Context Growth vs Window","model limit",c5)}
+    ${card('data-chart="io-ratio"',"6. Output-to-Input Ratio",mode==="total"?"vs total in":"vs fresh in",c6)}
+    ${card('data-chart="quota-burndown"',"7. Quota Burn-Down by Tier","in-memory",c7)}
+    ${card('data-chart="failed-agent-cost"',"8. Failed-Agent Cost","wasted tokens",c8)}
+    ${card('data-chart="gate-efficiency"',"9. Gate Efficiency","tokens vs defects",c9)}
+    ${card('data-chart="retry-heat"',"10. Retry Heat Strip","sprint \u00d7 stage",c10)}
+    ${card('data-chart="tool-cost"',"11. Tool Cost Ranking","fresh input",c11)}
+    ${card('data-chart="orchestrator-share"',"12. Orchestrator vs Workers Share","% per sprint",c12)}
+  </div>`;
+}
+
+function renderUsageL3(u,mode,sessId){
+  let agents=u.by_agent||[];
+  if(!agents.length)return'<div class="muted">No session data recorded.</div>';
+  let active=agents.find(a=>a.session_id===sessId)||agents[0],
+      turns=(u.turns_by_session&&u.turns_by_session[active.session_id])||[],
+      jumps=topContextJumps(turns,5);
+  let opts=agents.map(a=>{
+    let att=Number(a.attempt)>1?`Retry ${a.attempt-1}`:"A1";
+    return `<option value="${H(a.session_id)}" ${a.session_id===active.session_id?"selected":""}>${H(a.role)} \u00b7 ${H(a.model)} \u00b7 ${att} [${H(a.status)}]</option>`;
+  }).join("");
+  let stair="";
+  if(turns.length){
+    let maxIn=Math.max(1,...turns.map(t=>(Number(t.fresh_input)||0)+(mode==="total"?(Number(t.cache_read)||0):0))),
+        maxOut=Math.max(1,...turns.map(t=>Number(t.output)||0)),
+        W=680,Hgt=156,padL=46,padR=42,padT=14,padB=24,plotW=W-padL-padR,plotH=Hgt-padT-padB,
+        slot=plotW/turns.length,bw=Math.max(6,Math.min(34,slot*0.68));
+    let prevMs=null;
+    let cols=turns.map((t,i)=>{
+      let fi=Number(t.fresh_input)||0,cr=mode==="total"?(Number(t.cache_read)||0):0,out=Number(t.output)||0,
+          hCr=cr/maxIn*plotH,hFi=fi/maxIn*plotH,x=padL+i*slot+(slot-bw)/2,
+          yFi=padT+plotH-hFi-hCr,yCr=padT+plotH-hCr,
+          curMs=Date.parse(t.ts||""),dSec=(prevMs&&Number.isFinite(curMs))?Math.max(0,Math.round((curMs-prevMs)/1000)):0;
+      prevMs=Number.isFinite(curMs)?curMs:prevMs;
+      let tip=`Turn ${t.turn}${dSec?` (+${dSec}s)`:""}\nFresh In: ${fmtTokens(fi)} (\u0394 ${t.delta_input>=0?"+":""}${fmtTokens(t.delta_input)})\nCache Read: ${fmtTokens(t.cache_read)}\nOutput: ${fmtTokens(out)}\nTools: ${(t.tools||[]).join(", ")||"none"}`;
+      return `<g${tipAttr(tip)}>
+        ${cr>0?`<rect x="${x.toFixed(1)}" y="${yCr.toFixed(1)}" width="${bw.toFixed(1)}" height="${hCr.toFixed(1)}" fill="var(--ch-cache)" />`:""}
+        <rect x="${x.toFixed(1)}" y="${yFi.toFixed(1)}" width="${bw.toFixed(1)}" height="${hFi.toFixed(1)}" fill="var(--ch-fresh)" />
+        <text x="${(x+bw/2).toFixed(1)}" y="${Hgt-7}" text-anchor="middle" class="svg-lbl">T${t.turn}</text>
+        <title>${H(tip)}</title>
+      </g>`;
+    }).join("");
+    let outCoords=turns.map((t,i)=>{
+      let x=padL+i*slot+slot/2,y=padT+plotH-((Number(t.output)||0)/maxOut*plotH*0.85);
+      return {x,y,out:Number(t.output)||0,turn:t.turn};
+    });
+    let outPts=outCoords.map(p=>`${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    let outDots=outCoords.map(p=>`<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.8" fill="var(--ch-out)" stroke="var(--bg1)" stroke-width="1"><title>T${p.turn} out: ${H(fmtTokens(p.out))}</title></circle>`).join("");
+    stair=`<svg class="usage-svg" viewBox="0 0 ${W} ${Hgt}">
+      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT+plotH}" class="svg-axis" />
+      <line x1="${padL}" y1="${padT+plotH}" x2="${padL+plotW}" y2="${padT+plotH}" class="svg-axis" />
+      <text x="${padL-4}" y="${padT+8}" text-anchor="end" class="svg-lbl">${H(fmtTokens(maxIn))}</text>
+      <text x="${padL+plotW+4}" y="${padT+8}" class="svg-lbl" style="fill:var(--ch-out)">${H(fmtTokens(maxOut))} out</text>
+      ${cols}
+      ${outCoords.length>1?`<polyline points="${outPts}" fill="none" stroke="var(--ch-out)" stroke-width="2" />`:""}
+      ${outDots}
+    </svg>`;
+  }else{
+    stair='<div class="muted" style="padding:12px">No turn-level trace recorded for this session.</div>';
+  }
+  let jumpHtml=jumps.length?jumps.map((j,idx)=>{
+    let prev=turns.find(t=>t.turn===j.turn-1),
+        causeTools=(prev&&prev.tools&&prev.tools.length)?`prev: ${prev.tools.join(", ")}`:(j.tools&&j.tools.length?j.tools.join(", "):"prompt");
+    return `<div class="jump-item"><span><strong>#${idx+1} Turn ${j.turn}</strong> <span class="muted">(${H(causeTools)})</span></span><span class="jump-delta">${j.delta_input>=0?"+":""}${H(fmtTokens(j.delta_input))}</span></div>`;
+  }).join(""):'<div class="muted">No context jumps</div>';
+  let tblRows=turns.map(t=>`<tr>
+    <td class="num">T${t.turn}</td>
+    <td>${H(String(t.ts||"").replace(/^.*T/,"").replace(/\.\d+Z$/,"Z"))}</td>
+    <td class="num">${H(fmtTokens(t.fresh_input))}</td>
+    <td class="num">${H(fmtTokens(t.cache_read))}</td>
+    <td class="num">${H(fmtTokens(t.output))}</td>
+    <td class="num" style="color:${(t.delta_input||0)>3000?"var(--warn)":"inherit"}">${(t.delta_input||0)>=0?"+":""}${H(fmtTokens(t.delta_input))}</td>
+    <td><span style="font-family:var(--mono);font-size:10px">${H((t.tools||[]).join(", ")||"\u2014")}</span></td>
+  </tr>`).join("");
+  return `<div class="panel">
+    <div class="toolbar-row" style="margin-bottom:6px">
+      <strong>L3 Session Staircase</strong>
+      <select id="l3-session-select" class="ctrl-select" aria-label="Select session">${opts}</select>
+      <span class="muted">${H(active.session_id.slice(0,12))} \u00b7 ${active.turns}t \u00b7 ${H(fmtDuration(active.duration_s))} \u00b7 Cache ${H(fmtPct(active.cache_hit_pct))}</span>
+    </div>
+    <div class="grid-2" style="grid-template-columns:minmax(0,2fr) minmax(200px,1fr)">
+      <div>
+        ${stair}
+        <div class="chart-legend">
+          ${mode==="total"?'<span class="leg-item"><span class="leg-sw" style="background:var(--ch-cache)"></span>Cache Read</span>':""}
+          <span class="leg-item"><span class="leg-sw" style="background:var(--ch-fresh)"></span>Fresh Input</span>
+          <span class="leg-item"><span class="leg-sw" style="background:var(--ch-out)"></span>Output line</span>
+        </div>
+      </div>
+      <div>
+        <div class="sub-hd">Top 5 Context-Jump Turns</div>
+        <div class="jump-list">${jumpHtml}</div>
+      </div>
+    </div>
+    ${turns.length?`<div class="usage-tbl-wrap" style="max-height:145px;overflow-y:auto;margin-top:8px"><table class="usage-tbl"><thead><tr><th class="num">Turn</th><th>Time</th><th class="num">Fresh In</th><th class="num">Cache</th><th class="num">Output</th><th class="num">Delta In</th><th>Tools</th></tr></thead><tbody>${tblRows}</tbody></table></div>`:""}
+  </div>`;
+}
+
+function renderUsageTab(n,e){
+  let u=normUsage(e.usage),mode=usageMetric;
+  if(!u.available){
+    n.innerHTML=`<div class="usage-empty" style="margin:14px auto;max-width:520px"><strong>No usage data yet</strong><span>Run a Factory sprint so session transcripts are captured in .factory/usage_sessions.json, or click <em>Demo Simulation</em> in the header to explore all charts.</span></div>`;
+    return;
+  }
+  let flt=filterUsage(u,usageFilter),
+      crumbs=[`<button type="button" class="crumb-btn ${usageFilter.kind==="all"?"active":""}" data-crumb="all">Sprint ${H(u.sprint_id||e.state?.sprint_id||"001")}</button>`];
+  if(usageFilter.kind!=="all"&&usageFilter.value){
+    crumbs.push(`<span class="crumb-sep">&rsaquo;</span><button type="button" class="crumb-btn active" data-crumb="${H(usageFilter.kind)}">${H(usageFilter.kind)}: ${H(usageFilter.label||usageFilter.value)}</button>`);
+  }
+  let attMax=Math.max(1,...(u.by_attempt||[]).map(a=>pickMetric(a,mode))),
+      attHtml=(u.by_attempt||[]).map(a=>{
+        let val=pickMetric(a,mode),col=Number(a.attempt)>1?"var(--warn)":"var(--ch-fresh)";
+        return `<div class="tier-row" style="grid-template-columns:72px 1fr 72px 46px">
+          <span>${H(a.label||"A"+a.attempt)}</span>
+          <div class="hbar-track" style="height:11px"><div class="hbar-fill" style="width:${(val/attMax*100).toFixed(1)}%;background:${col}"></div></div>
+          <span class="svg-val" style="text-align:right">${H(fmtTokens(val))}</span>
+          <span class="muted" style="text-align:right">${a.turns}t</span>
+        </div>`;
+      }).join("");
+  let modMax=Math.max(1,...(u.by_model||[]).map(m=>pickMetric(m,mode))),
+      modTot=Math.max(1,sumMetrics(u.by_model,mode)),
+      modHtml=(u.by_model||[]).map(m=>{
+        let val=pickMetric(m,mode);
+        return `<div class="tier-row">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${H(m.model)}</span>
+          <div class="hbar-track"><div class="hbar-fill" style="width:${(val/modMax*100).toFixed(1)}%;background:var(--accent)"></div></div>
+          <span class="svg-val" style="text-align:right">${H(fmtTokens(val))}</span>
+          <span class="muted" style="text-align:right">${H(fmtPct(val/modTot*100))}</span>
+        </div>`;
+      }).join("");
+
+  let sessRows=flt.agents.map(a=>{
+    let filesCnt=((e.state?.nodes?.[a.node]?.files_changed)||[]).length,
+        tokPerFile=filesCnt>0?fmtTokens(Math.round(pickMetric(a,mode)/filesCnt)):"\u2014",
+        st=String(a.status||"DONE").toUpperCase(),
+        stCls=st==="FAILED"?"st-chip-failed":st==="RESUMED"?"st-chip-resumed":st==="RUNNING"?"st-chip-running":"st-chip-done",
+        isSel=(selectedSessionId||"")===a.session_id;
+    return `<tr class="row-click ${isSel?"row-active":""}" data-sess-id="${H(a.session_id)}">
+      <td>${a.is_orchestrator?'<span class="orch-tag">ORCH</span> ':""}${H(a.role)}</td>
+      <td>${H(a.model)}</td>
+      <td><span class="st-chip ${stCls}">${H(st)}</span></td>
+      <td class="num">${a.attempt}</td>
+      <td class="num">${a.turns}</td>
+      <td class="num">${H(fmtTokens(a.fresh_input))}</td>
+      <td class="num">${H(fmtPct(a.cache_hit_pct))}</td>
+      <td class="num">${H(fmtTokens(a.output))}</td>
+      <td class="num">${H(fmtDuration(a.duration_s))}</td>
+      <td class="num">${H(tokPerFile)}</td>
+    </tr>`;
+  }).join("");
+
+  let storyScaled=flt.stories.map(s=>({s,m:scaleStoryForMetric(s,u,mode)})),
+      stTotDir=storyScaled.reduce((acc,x)=>acc+x.m.direct,0),
+      stTotAll=storyScaled.reduce((acc,x)=>acc+x.m.allocated,0),
+      stTotSum=storyScaled.reduce((acc,x)=>acc+x.m.total,0),
+      stTotPts=storyScaled.reduce((acc,x)=>acc+(Number(x.s.points)||0),0),
+      storyRows=storyScaled.map(({s,m})=>`<tr>
+        <td style="font-family:var(--mono);font-weight:700">${H(s.story_id)}</td>
+        <td>${H(s.title)}</td>
+        <td class="num">${s.points}</td>
+        <td class="num">${H(fmtTokens(m.direct))}</td>
+        <td class="num">${H(fmtTokens(m.allocated))}<span class="pill-shared">shared</span></td>
+        <td class="num"><strong>${H(fmtTokens(m.total))}</strong></td>
+        <td class="num">${H(fmtTokens(m.tpp))}</td>
+        <td>${H(s.status)}</td>
+      </tr>`).join("");
+
+  let actList=["Dev","Test","Verify","Review","Orchestration"],
+      sprints=u.by_sprint||[],
+      maxCell=Math.max(1,...sprints.flatMap(sp=>[sp.dev,sp.test,sp.verify,sp.review,sp.orchestration].map(v=>Number(v)||0))),
+      hmCols=`grid-template-columns: 92px repeat(${Math.max(1,sprints.length)}, minmax(64px, 1fr))`,
+      hmHtml=sprints.length?`<div class="heat-grid" style="${hmCols}"><span class="muted">Activity</span>${sprints.map(sp=>`<span class="muted" style="text-align:center">${H(sp.sprint_id)}</span>`).join("")}</div>`+
+        actList.map(act=>{
+          let key=act.toLowerCase();
+          return `<div class="heat-grid" style="${hmCols};margin-top:3px"><span class="svg-lbl">${act}</span>${sprints.map(sp=>{
+            let raw=Number(sp[key])||0,scale=mode==="total"&&sp.fresh_burn>0?(sp.total_context/sp.fresh_burn):1,
+                val=Math.round(raw*scale),alpha=raw>0?Math.max(0.14,Math.min(0.8,raw/maxCell*0.8)):0;
+            return `<div class="heat-cell" style="background:rgba(56,139,253,${alpha.toFixed(2)})"${tipAttr(`${act} (${sp.sprint_id}): ${fmtTokens(val)}`)}>${H(fmtTokens(val))}</div>`;
+          }).join("")}</div>`;
+        }).join(""):'<div class="muted">No sprint matrix yet</div>';
+
+  let l3TargetId=usageFilter.kind==="session"?usageFilter.value:((selectedSessionId&&flt.agents.some(a=>a.session_id===selectedSessionId))?selectedSessionId:(flt.agents[0]?flt.agents[0].session_id:selectedSessionId));
+  let showL3First=usageFilter.kind==="session"||Boolean(selectedSessionId);
+  let l3Block=renderUsageL3(u,mode,l3TargetId);
+
+  n.innerHTML=`<div class="usage-toolbar">
+    <div class="breadcrumb">${crumbs.join("")}${usageFilter.kind!=="all"?'<button type="button" id="btn-clear-usage-filter" class="btn-mini">Clear filter</button>':""}</div>
+    <div style="display:flex;align-items:center;gap:8px">
+      <button type="button" id="btn-drawer-metric" class="btn-mini">Metric: ${mode==="total"?"Total Context":"Fresh Burn"} \u21c4</button>
+      <span class="muted" style="font-size:10px">${flt.agents.length}/${u.by_agent.length} sessions \u00b7 ${flt.stories.length}/${u.by_story.length} stories</span>
+    </div>
+  </div>
+  ${showL3First?l3Block:""}
+  <div class="section-hd"><span>L2 Breakdown</span><span class="muted" style="font-weight:400">Click any session row for L3 staircase</span></div>
+  <div class="grid-3">
+    <div class="panel"><div class="panel-hd">Attempt Comparison</div>${attHtml||'<div class="muted">No attempts</div>'}</div>
+    <div class="panel"><div class="panel-hd">Model Tiers (Quota Awareness)</div>${modHtml||'<div class="muted">No models</div>'}</div>
+    <div class="panel"><div class="panel-hd">Activity \u00d7 Sprint Heatmap</div>${hmHtml}</div>
+  </div>
+  <div class="grid-2" style="margin-top:10px">
+    <div class="panel">
+      <div class="panel-hd">Session Table (${flt.agents.length})</div>
+      <div class="usage-tbl-wrap"><table class="usage-tbl">
+        <thead><tr><th>Role</th><th>Model</th><th>Status</th><th class="num">Att</th><th class="num">Turns</th><th class="num">Fresh In</th><th class="num">Cache %</th><th class="num">Out</th><th class="num">Dur</th><th class="num">Tok/File</th></tr></thead>
+        <tbody>${sessRows||'<tr><td colspan="10" class="muted">No matching sessions</td></tr>'}</tbody>
+      </table></div>
+    </div>
+    <div class="panel">
+      <div class="panel-hd">Story Ledger (${flt.stories.length}) ${mode==="total"?'<span class="muted" style="font-weight:400">(cache-scaled)</span>':""}</div>
+      <div class="usage-tbl-wrap"><table class="usage-tbl">
+        <thead><tr><th>ID</th><th>Title</th><th class="num">Pts</th><th class="num">Direct</th><th class="num">Allocated</th><th class="num">Total</th><th class="num">Tok/Pt</th><th>Status</th></tr></thead>
+        <tbody>${storyRows||'<tr><td colspan="8" class="muted">No matching stories</td></tr>'}</tbody>
+        <tfoot><tr><td colspan="2">Sum</td><td class="num">${stTotPts}</td><td class="num">${H(fmtTokens(stTotDir))}</td><td class="num">${H(fmtTokens(stTotAll))}</td><td class="num">${H(fmtTokens(stTotSum))}</td><td class="num">${stTotPts>0?H(fmtTokens(Math.round(stTotSum/stTotPts))):"\u2014"}</td><td></td></tr></tfoot>
+      </table></div>
+    </div>
+  </div>
+  ${showL3First?"":`<div class="section-hd"><span>L3 Turn-by-Turn Detail</span></div>${l3Block}`}
+  <div class="section-hd"><span>More charts</span><span class="muted" style="font-weight:400">12 diagnostic observability charts (inline SVG/CSS)</span></div>
+  ${renderCatalogCharts(u,mode)}`;
+
+  let clr=document.getElementById("btn-clear-usage-filter");
+  clr&&clr.addEventListener("click",()=>{usageFilter={kind:"all",value:"",label:""};Gv(Wv())});
+  n.querySelectorAll("[data-crumb]").forEach(b=>{
+    b.addEventListener("click",()=>{if(b.dataset.crumb==="all"){usageFilter={kind:"all",value:"",label:""};Gv(Wv());}});
+  });
+  let dm=document.getElementById("btn-drawer-metric");
+  dm&&dm.addEventListener("click",()=>{usageMetric=usageMetric==="total"?"fresh":"total";Dt()});
+  let l3Sel=document.getElementById("l3-session-select");
+  l3Sel&&l3Sel.addEventListener("change",()=>{selectedSessionId=l3Sel.value;if(usageFilter.kind==="session"){let ag=u.by_agent.find(a=>a.session_id===selectedSessionId);usageFilter={kind:"session",value:selectedSessionId,label:ag?ag.role:selectedSessionId};}Gv(Wv())});
+  n.querySelectorAll("tr[data-sess-id]").forEach(tr=>{
+    tr.addEventListener("click",()=>{
+      let sid=tr.dataset.sessId||"",ag=u.by_agent.find(a=>a.session_id===sid);
+      selectedSessionId=sid;
+      usageFilter={kind:"session",value:sid,label:ag?ag.role:sid};
+      Gv(Wv());
+    });
+  });
+  n.querySelectorAll(".quota-input").forEach(inp=>{
+    inp.addEventListener("input",()=>{
+      let v=Number(inp.value);
+      if(Number.isFinite(v)&&v>0)quotaBudgets[inp.dataset.quotaKey]=v;
+    });
+    inp.addEventListener("change",()=>{
+      let v=Number(inp.value);
+      if(Number.isFinite(v)&&v>0){quotaBudgets[inp.dataset.quotaKey]=v;Gv(Wv());}
+    });
+  });
+}
+
 function bE(e){
   let t=e.state.nodes||{},r=document.getElementById("dag-wires"),o=document.getElementById("dag-nodes");
   if(!r||!o)return;
+  let u=normUsage(e.usage),mode=usageMetric,
+      stageMap={},maxNodeTok=1;
+  if(u.available){
+    for(let sr of u.by_stage){
+      stageMap[sr.node]=sr;
+      let val=pickMetric(sr,mode);
+      if(val>maxNodeTok)maxNodeTok=val;
+    }
+  }
   let n={};for(let s of yd)n[s.id]={x:s.x,y:s.y};
   let retryCount=Number(e.state.retry_count??0),
       maxRetries=Number(e.state.max_retries??2),
@@ -787,11 +2100,16 @@ function bE(e){
   let a="";
   for(let s of yd){
     let c=t[s.id]||{},l=(c.status||"IDLE").toUpperCase(),d=bi===s.id,h=formatNodeTitle(s,c),g=c.model||"\u2014",p=c.branch||"\u2014",v=(c.files_changed||[]).length,_=c.summary||(l==="IDLE"?"Idle":l==="SKIPPED"?"Skipped":"");
+    let sr=stageMap[s.id],hasRework=u.available&&u.by_agent.some(ag=>ag.node===s.id&&(Number(ag.attempt)>1||String(ag.status||"").toUpperCase()==="RESUMED")),
+        tokVal=sr?pickMetric(sr,mode):0,heatPct=sr?Math.max(4,Math.round(tokVal/maxNodeTok*100)):0,
+        heatBg=sr?heatColor(tokVal/maxNodeTok,hasRework):"transparent",
+        tokBadge=sr?`<span class="node-tok-badge ${hasRework?"is-rework":""}" title="${H(`${fmtTokens(tokVal)} tok \u00b7 ${sr.turns}t${hasRework?" \u00b7 rework":""}`)}">${H(fmtTokens(tokVal))} tok \u00b7 ${sr.turns}t</span>`:"";
     a+=`<button type="button" class="dag-node ${La(l)} ${d?"selected":""}" style="left:${s.x}px;top:${s.y}px;width:${yw}px;height:${Jv}px" data-node-id="${s.id}">
       <div class="node-top"><span class="node-title" title="${H(h)}">${H(h)}</span><span class="status-pill ${La(l)}">${H(l)}</span></div>
       <div class="node-role" title="${H(s.role)}">${H(s.role)}</div>
       <div class="node-pills"><span class="pill model-pill" title="${H(g)}">${H(g)}</span><span class="pill branch-pill" title="${H(p)}">${H(p)}</span></div>
-      <div class="node-foot"><span class="node-summary" title="${H(_)}">${H(_)}</span><span class="node-files">${v?`${v}f`:""}</span></div>
+      <div class="node-foot"><span class="node-summary" title="${H(_)}">${H(_)}</span><span class="node-meta-right">${tokBadge}${v?`<span class="node-files">${v}f</span>`:""}</span></div>
+      <div class="node-heat-track"><div class="node-heat-fill" style="width:${heatPct}%;background:${heatBg}"></div></div>
     </button>`;
   }
   o.innerHTML=a;
@@ -801,7 +2119,13 @@ function bE(e){
       let matchStory=((e.backlog&&e.backlog.stories)||[]).find(st=>st.sprint_id===(e.state?.sprint_id||"001")&&st.node===c);
       if(matchStory)selectedStoryId=matchStory.id;
       let l=e.state.nodes?.[c];
-      if(Ua==="story"&&!matchStory)Ua="assignment";
+      if(u.available){
+        let spec=yd.find(x=>x.id===c);
+        usageFilter={kind:"node",value:c,label:spec?spec.label:c};
+        Ua="usage";
+      }else if(Ua==="story"&&!matchStory){
+        Ua="assignment";
+      }
       l?.branch&&!_t&&(yt=l.branch,rr());
       Dt();
     });
@@ -813,13 +2137,28 @@ function Gv(e){
       selStory=stories.find(s=>s.id===selectedStoryId)||stories[0]||null,
       t=yd.find(p=>p.id===bi)||yd[0],
       r=e.state.nodes?.[bi]||{},
-      o=document.getElementById("inspector-node-title");
+      o=document.getElementById("inspector-node-title"),
+      dr=document.getElementById("drawer"),
+      szBtn=document.getElementById("btn-drawer-size");
+  if(dr){
+    dr.classList.toggle("drawer-tall",Ua==="usage"&&!drawerFull);
+    dr.classList.toggle("drawer-full",Ua==="usage"&&drawerFull);
+  }
+  if(szBtn){
+    szBtn.style.display=Ua==="usage"?"inline-block":"none";
+    szBtn.textContent=drawerFull?"Compact":"Full";
+  }
   if(o){
-    o.textContent=(Ua==="story"&&selStory)?`${selStory.id}: ${selStory.title} (${selStory.column||selStory.status})`:`${formatNodeTitle(t,r)} (${r.branch||"no branch"})`;
+    o.textContent=Ua==="usage"?`Token Usage (${usageMetric==="total"?"Total Context":"Fresh Burn"})`:(Ua==="story"&&selStory)?`${selStory.id}: ${selStory.title} (${selStory.column||selStory.status})`:`${formatNodeTitle(t,r)} (${r.branch||"no branch"})`;
   }
   document.querySelectorAll(".tab-btn").forEach(p=>{p.classList.toggle("active",p.dataset.tab===Ua)});
   let n=document.getElementById("inspector-body");
   if(!n)return;
+
+  if(Ua==="usage"){
+    renderUsageTab(n,e);
+    return;
+  }
 
   if(Ua==="story"){
     if(!selStory){
@@ -1012,6 +2351,7 @@ function Dt(){
   syncViewToggle(e);
   _E(e);
   renderKanban(e);
+  renderUsageHud(e);
   bE(e);
   Gv(e);
 }
@@ -1050,6 +2390,21 @@ function yE(){
   document.querySelectorAll(".tab-btn").forEach(r=>{
     r.addEventListener("click",()=>{let o=r.dataset.tab;o&&(Ua=o,Gv(Wv()))});
   });
+  let szBtn=document.getElementById("btn-drawer-size");
+  szBtn&&szBtn.addEventListener("click",()=>{drawerFull=!drawerFull;Gv(Wv())});
+  let tip=document.getElementById("usage-tooltip");
+  if(tip){
+    document.addEventListener("mousemove",ev=>{
+      let el=ev.target&&ev.target.closest?ev.target.closest("[data-tip]"):null;
+      if(!el){tip.style.display="none";return;}
+      tip.textContent=el.dataset.tip||"";
+      tip.style.display="block";
+      let x=Math.min(window.innerWidth-290,ev.clientX+12),y=Math.min(window.innerHeight-120,ev.clientY+12);
+      tip.style.left=Math.max(6,x)+"px";
+      tip.style.top=Math.max(6,y)+"px";
+    });
+    document.addEventListener("mouseleave",()=>{tip.style.display="none"});
+  }
   let t=document.getElementById("btn-demo");
   t&&t.addEventListener("click",()=>{
     _t=!_t;t.classList.toggle("active",_t);t.textContent=_t?"Stop Demo":"Demo Simulation";
