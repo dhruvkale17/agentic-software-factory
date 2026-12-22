@@ -68,6 +68,7 @@ Use Mode A whenever you want Antigravity's exact named model routing (`Gemini Hy
 8. **Stage 8 — Main Trunk Check & Retro (`trunk_check`):**
    - Immediately after human-approved `git merge --no-ff factory/<sprint>-staging` into `main`, set `state.nodes.trunk_check` to `LIVE` and run the repository's full post-merge regression check (unit tests + live UI/emulator regression suite if configured in `AGENTS.md`) on `main`.
    - Once trunk regression passes, call `update_factory_state` to transition `.factory/state.json` cleanly to `phase: "DONE"`, `trunk_check: {"status": "PASS"}`, `merge_gate: {"status": "PASS"}`, and ensure **zero** nodes remain stuck in `"LIVE"`.
+   - **Token Ledger Archival:** Transitioning `phase` to `DONE` / `MERGED` / `COMPLETED` automatically writes sanitized sprint token totals (counts only, zero absolute paths or `transcript_path` fields) into `.factory/token_ledger.json` via `write_token_ledger` so cross-sprint trends stay intact. Inspect per-stage, per-agent, per-activity, per-story, and per-sprint usage plus all 12 diagnostic charts in the Factory Monitor's **Usage HUD** and **Token Usage** drawer tab.
    - Pass `"story_updates": {"<STORY_ID>": {"status": "DONE"}}` so completed sprint stories lock into the `Done (main)` Kanban column, and pass `"tech_debt_notes": [...]` populated from Evaluator `non_blocking_notes` so minor follow-ups are logged into `.factory/backlog.json`.
    - If `retry_count > 0`, propose or record a concise root-cause guardrail lesson in workspace `AGENTS.md` before closing the sprint.
 
