@@ -37,7 +37,8 @@ Use this skill to bootstrap any repository for Gear 1 / Gear 2 Software Factory 
 
 4. **Scaffold `.factory/` & `.gitignore`:**
    - Create `.factory/specs/.gitkeep` and `.factory/holdouts/.gitkeep`.
-   - Create `.factory/state.json` initialized to `IDLE` on `sprint_id: "001"` using the standard Factory Monitor schema (`project`, `sprint_id`, `feature_title`, `gear`, `phase`, `retry_count`, `max_retries`, `staging_branch`, `base_branch`, `updated_at`, `nodes`).
+   - Create `.factory/state.json` initialized to `IDLE` on `sprint_id: "001"` using the **11-node v2 Factory Monitor schema** (`project`, `sprint_id`, `feature_title`, `gear`, `phase`, `retry_count`, `max_retries`, `staging_branch`, `base_branch`, `updated_at`, and `nodes`: `orchestrator`, `foundation`, `worker_1`, `worker_2`, `worker_3`, `staging_merge`, `verifier`, `tester`, `evaluator`, `merge_gate`, `trunk_check`).
+   - Create `.factory/backlog.json` (if missing) initialized with `{"sprints": [], "stories": [], "updated_at": "<ISO-8601>"}` for Kanban story tracking and `TD-XX` tech-debt capture.
    - Append `.factory/events.jsonl` and `.factory/worktrees/` to `.gitignore` if not already present.
 
 5. **Register Workspace & Verify:**
