@@ -98,7 +98,11 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     },
                     "patch": {
                         "type": "object",
-                        "description": "Partial or full state.json fields to deep-merge.",
+                        "description": (
+                            "Partial or full state.json fields to deep-merge, plus optional "
+                            "'story_updates' (map of story ID -> fields) and 'tech_debt_notes' "
+                            "(list of strings appended to .factory/backlog.json)."
+                        ),
                     },
                 },
                 "required": ["workspace_path", "patch"],
@@ -127,7 +131,7 @@ def handle_request(req: dict[str, Any], data_dir: Path | None) -> None:
                     "tools": {"listChanged": False},
                     "resources": {"subscribe": False, "listChanged": False},
                 },
-                "serverInfo": {"name": "software-factory-monitor", "version": "1.0.0"},
+                "serverInfo": {"name": "software-factory-monitor", "version": "2.0.0"},
             },
         )
         return
