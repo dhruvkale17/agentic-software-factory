@@ -1,11 +1,11 @@
 {
   "name": "software-factory",
   "displayName": "Software Factory",
-  "version": "2.1.0",
-  "description": "Project-agnostic multi-agent Software Factory (v2.0): 3-Gear Router, 8-Stage self-explanatory Pipeline (Spec Plan, Shared Foundation, 3 Parallel Feature Slices, Staging Merge, Parallel Build/Security & Blind-Holdout/Visual UI Tests, 2-Stage Staff Review with Warm-Context Rework, Human Merge Gate, Main Trunk Check), and live Kanban + DAG Factory Monitor, plus zero-overhead token usage observability with per-agent / sprint / activity / story charts.",
+  "version": "2.2.0",
+  "description": "Project-agnostic multi-agent Software Factory (v2.2): opt-in /factory 3-Gear Router, 8-Stage self-explanatory Pipeline (Spec Plan, Shared Foundation, 3 Parallel Feature Slices, Staging Merge, Parallel Build/Security & Blind-Holdout/Visual UI Tests, 2-Stage Staff Review with Warm-Context Rework, Human Merge Gate, Main Trunk Check), and live Kanban + DAG Factory Monitor with simplified token usage observability (1-line summary, 4-tab details, single stage/agent drawer).",
   "suggestedPrompts": [
     "Initialize the Software Factory for this repository",
     "Open the Factory Monitor panel",
-    "factory: plan and execute a multi-agent sprint for the next feature"
+    "/factory plan and execute a multi-agent sprint for the next feature"
   ]
 }

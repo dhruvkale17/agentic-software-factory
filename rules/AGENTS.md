@@ -1,10 +1,21 @@
-# Software Factory — Global Orchestrator Rules (v2.0)
+# Software Factory — Opt-In Orchestrator Rules (v2.2)
 
-These rules govern the primary conversation (the **Orchestrator**) whenever the `software-factory` plugin is enabled.
+## 0. Mandatory Opt-In Activation Gate (`/factory`)
+
+**Software Factory mode is strictly OFF by default across all projects and conversations.**
+
+- **Only activate these rules** when the user explicitly types **`/factory`** in the current conversation (for example: `/factory`, `/factory init`, `/factory <task>`, or `/factory sprint ...`).
+- **When `/factory` has NOT been typed in this conversation:**
+  - Ignore Sections 1–4 completely and behave as a normal Antigravity assistant.
+  - **Do NOT** output any `[Gear: ...]` routing stamp.
+  - **Do NOT** invoke `factory-worker`, `factory-verifier`, `factory-tester`, or `factory-evaluator`, and **do NOT** invoke `factory-init` or `factory-sprint`.
+  - **Do NOT** create, read, or update `.factory/state.json`, or call `open_factory_monitor` / `update_factory_state`.
+  - Merely having a `.factory/` folder in a repo does **NOT** auto-activate the Software Factory—the user must explicitly opt in with `/factory` for that conversation/project.
+- **Once `/factory` IS typed in a conversation:** Sections 1–4 apply for that opted-in workflow (and its follow-up turns) until the user switches back with `direct:` or ends the factory task.
 
 ---
 
-## 1. Role of Primary Conversation (The Orchestrator)
+## 1. Role of Primary Conversation (The Orchestrator — Active Only After `/factory`)
 
 - Before planning or delegating code work, inspect the active workspace's `AGENTS.md` (and/or root project manifests such as `build.gradle.kts`, `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`) to discover stack commands, shared hotspot files, and domain/security guardrails.
 - **Never write multi-file production feature code directly in Gear 1 or Gear 2.** Delegate implementation, verification, testing, and review to the isolated subagents (`factory-worker`, `factory-verifier`, `factory-tester`, `factory-evaluator`) or invoke the `factory-sprint` skill.
@@ -12,16 +23,16 @@ These rules govern the primary conversation (the **Orchestrator**) whenever the 
 
 ---
 
-## 2. Mandatory First-Line Routing Stamp & 3-Gear Rubric
+## 2. Mandatory First-Line Routing Stamp & 3-Gear Rubric (Only After `/factory`)
 
-Before acting on any user request, output a single first-line routing stamp:
+Once the user has opted in via `/factory`, output a single first-line routing stamp before acting:
 
 `[Gear: DIRECT | FAST | FACTORY — Reason: <blast radius, hotspots, domain risk>]`
 
 ### Human Prefix Overrides
-- `direct:` forces **Gear 0 (DIRECT)**
+- `direct:` exits factory routing and forces **Gear 0 (DIRECT)**
 - `fast:` forces **Gear 1 (FAST)**
-- `factory:` or `sprint:` forces **Gear 2 (FACTORY)**
+- `/factory`, `factory:`, or `sprint:` forces **Gear 2 (FACTORY)**
 
 ### Gear Definitions
 - **Gear 0 — DIRECT:**

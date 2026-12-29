@@ -10,7 +10,7 @@ description: >-
 
 # Factory Sprint (Gear 2 Execution Skill — 8-Stage Pipeline)
 
-Use this skill whenever a request routes to **Gear 2 (FACTORY)** (`[Gear: FACTORY — ...]`) or begins with `factory:` / `sprint:`.
+Use this skill **only** when the user has explicitly opted in via `/factory` (and the request routes to **Gear 2 (FACTORY)** or begins with `/factory` / `factory:` / `sprint:`).
 
 ## Two Execution Modes
 
@@ -32,6 +32,7 @@ Use Mode A whenever you want Antigravity's exact named model routing (`Gemini Hy
 
 3. **Stage 3A–3C — Feature Slices 1..3 (`worker_1..3`, Hard Cap: Max 3):**
    - Fan out 1–3 `factory-worker` subagents in parallel via `invoke_subagent` (`Model: "Gemini Hydrogen (High)"`, `Workspace: "share"`).
+   - If `Workspace: "share"` is unavailable (e.g., when the primary workspace root is not a Git repository or differs from `<target_repo>`), fall back to an isolated worktree per slice (`git -C "<target_repo>" worktree add "<tmp_dir>" -b factory/<sprint>-w<N>-<slug> factory/<sprint>-staging`) and remove it cleanly after fetching (`git -C "<target_repo>" worktree remove "<tmp_dir>"`).
    - Retain each worker's `conversationId` for Warm-Context Rework in Stage 6.
    - Every worker prompt MUST include:
      - Exact branch name `factory/<sprint>-w<N>-<slug>` branched from `factory/<sprint>-staging`
@@ -48,6 +49,7 @@ Use Mode A whenever you want Antigravity's exact named model routing (`Gemini Hy
    - Loop `attempt` from `1` to `3` (initial run + up to 2 rework retries):
      - Run `factory-verifier` (`Model: "Gemini Hydrogen (Medium)"`, `Workspace: "inherit"`) in parallel with `factory-tester` (`Model: "Gemini Hydrogen (High)"`, `Workspace: "share"`).
      - Using `Workspace: "share"` for `factory-tester` prevents Gradle/Cargo/Next build-lock contention with `factory-verifier` and isolates ephemeral blind-holdout test harnesses. Instruct `factory-tester` to run `git fetch "<main_repo>" <staging_branch>:<staging_branch> && git checkout -B <staging_branch> FETCH_HEAD` first when `$(pwd)` differs from `<main_repo>`.
+     - **Detached Worktree Fallback:** When `Workspace: "share"` is unavailable (e.g., when the primary workspace root is not a Git repository or differs from the target repo), fall back to an isolated detached worktree via `git -C "<target_repo>" worktree add --detach "<tmp_dir>" factory/<sprint>-staging` and remove it cleanly afterwards (`git -C "<target_repo>" worktree remove --force "<tmp_dir>"`).
      - `factory-tester` executes unit/integration tests, UI/instrumentation suites, blind `.factory/holdouts/` verification, **Multimodal Visual Screenshot QA** (`read_file` on any generated `.png`/`.jpg` screenshots), and `browser` subagent verification for live web UIs when applicable.
      - If either Verifier or Tester fails, skip Evaluator and record failures in `.factory/state.json`.
 
@@ -68,7 +70,7 @@ Use Mode A whenever you want Antigravity's exact named model routing (`Gemini Hy
 8. **Stage 8 — Main Trunk Check & Retro (`trunk_check`):**
    - Immediately after human-approved `git merge --no-ff factory/<sprint>-staging` into `main`, set `state.nodes.trunk_check` to `LIVE` and run the repository's full post-merge regression check (unit tests + live UI/emulator regression suite if configured in `AGENTS.md`) on `main`.
    - Once trunk regression passes, call `update_factory_state` to transition `.factory/state.json` cleanly to `phase: "DONE"`, `trunk_check: {"status": "PASS"}`, `merge_gate: {"status": "PASS"}`, and ensure **zero** nodes remain stuck in `"LIVE"`.
-   - **Token Ledger Archival:** Transitioning `phase` to `DONE` / `MERGED` / `COMPLETED` automatically writes sanitized sprint token totals (counts only, zero absolute paths or `transcript_path` fields) into `.factory/token_ledger.json` via `write_token_ledger` so cross-sprint trends stay intact. Inspect per-stage, per-agent, per-activity, per-story, and per-sprint usage plus all 12 diagnostic charts in the Factory Monitor's **Usage HUD** and **Token Usage** drawer tab.
+   - **Token Ledger Archival:** Transitioning `phase` to `DONE` / `MERGED` / `COMPLETED` automatically writes sanitized sprint token totals (counts only, zero absolute paths or `transcript_path` fields) into `.factory/token_ledger.json` via `write_token_ledger` so cross-sprint trends stay intact. Inspect the 1-line summary bar, 4-tab details panel (`By stage`, `By agent`, `Rework & failures`, `Trend`), and the **Usage** drawer tab (session table + per-turn context window chart) in the Factory Monitor.
    - Pass `"story_updates": {"<STORY_ID>": {"status": "DONE"}}` so completed sprint stories lock into the `Done (main)` Kanban column, and pass `"tech_debt_notes": [...]` populated from Evaluator `non_blocking_notes` so minor follow-ups are logged into `.factory/backlog.json`.
    - If `retry_count > 0`, propose or record a concise root-cause guardrail lesson in workspace `AGENTS.md` before closing the sprint.
 

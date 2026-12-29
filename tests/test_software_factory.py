@@ -774,32 +774,50 @@ class TestRepoHygiene(unittest.TestCase):
                 },
             )
 
+    def test_init_skill_and_version_parity(self) -> None:
+        init_skill = (PLUGIN_ROOT / "skills" / "factory-init" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn(".factory/usage_sessions.json", init_skill)
+        self.assertIn(".factory/token_ledger.json", init_skill)
+
+        sprint_skill = (PLUGIN_ROOT / "skills" / "factory-sprint" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("worktree add --detach", sprint_skill)
+        self.assertIn("/factory", sprint_skill)
+
+        plugin_meta = json.loads((PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8"))
+        if HAS_V22_USAGE_BACKEND:
+            mod = _load_mcp_module()
+            buf = io.StringIO()
+            with tempfile.TemporaryDirectory(prefix="sf-ver-check-") as td, redirect_stdout(buf):
+                mod.handle_request(
+                    {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
+                    Path(td),
+                )
+            res = json.loads(buf.getvalue().strip())
+            self.assertEqual(res["result"]["serverInfo"]["version"], plugin_meta["version"])
+
+
+_SNAPSHOT_SRC = (BIN_DIR / "factory_snapshot.py").read_text(encoding="utf-8")
+_MCP_SRC = (BIN_DIR / "factory-monitor-mcp.py").read_text(encoding="utf-8")
+_HOOK_SRC = (SCRIPTS_DIR / "hook_guard_and_telemetry.py").read_text(encoding="utf-8")
+_UI_SRC = UI_HTML.read_text(encoding="utf-8")
 
 HAS_USAGE_BACKEND = all(
     hasattr(factory_snapshot, fn)
     for fn in ("parse_transcript", "resolve_children", "build_usage", "write_token_ledger")
 )
-HAS_HOOK_USAGE_REGISTRY = "usage_sessions.json" in (
-    SCRIPTS_DIR / "hook_guard_and_telemetry.py"
-).read_text(encoding="utf-8")
-HAS_UI_USAGE = "usage-hud" in UI_HTML.read_text(encoding="utf-8")
-
-EXPECTED_USAGE_LENSES = ("stage", "agent", "activity", "story", "sprint")
-EXPECTED_USAGE_LENS_LABELS = ("By Stage", "By Agent", "By Activity", "By Story", "By Sprint")
-EXPECTED_USAGE_CHARTS = (
-    "rework-waterfall",
-    "burn-timeline",
-    "cache-efficiency",
-    "cost-scatter",
-    "context-curve",
-    "io-ratio",
-    "quota-burndown",
-    "failed-agent-cost",
-    "gate-efficiency",
-    "retry-heat",
-    "tool-cost",
-    "orchestrator-share",
+HAS_V22_USAGE_BACKEND = (
+    HAS_USAGE_BACKEND
+    and "rework_and_failed_tokens" in _SNAPSHOT_SRC
+    and "2.2.0" in _MCP_SRC
 )
+HAS_HOOK_USAGE_REGISTRY = "usage_sessions.json" in _HOOK_SRC
+HAS_V22_HOOK_H1 = HAS_HOOK_USAGE_REGISTRY and (
+    "gitignore" in _HOOK_SRC.lower() or "check-ignore" in _HOOK_SRC.lower()
+)
+HAS_V22_UI_USAGE = 'id="usage-summary-toggle"' in _UI_SRC
+
+EXPECTED_V22_USAGE_TABS = ("stage", "agent", "rework", "trend")
+REMOVED_USAGE_AGGREGATES = ("gates", "by_tool", "model_windows", "by_attempt")
 FORBIDDEN_USERS_SEGMENT = "/" + "Users/"
 FORBIDDEN_HOME_SEGMENT = "/" + "home/"
 
@@ -925,6 +943,12 @@ def _build_fixture_workspace(root: Path) -> dict[str, Any]:
             },
         ],
     )
+    t_w3_replace = _write_jsonl(
+        tx_dir / "conv-w3-replace" / "transcript.jsonl",
+        [
+            _planner_step(1, "2026-12-22T09:04:00Z", "gemini-4-hydrogen-high", 300, 100, 50),
+        ],
+    )
     t_rework = _write_jsonl(
         tx_dir / "conv-rework" / "transcript.jsonl",
         [
@@ -986,6 +1010,16 @@ def _build_fixture_workspace(root: Path) -> dict[str, Any]:
             _spawn_result_step(6, "2026-12-22T09:00:21Z", "conv-w3", t_w3),
             _planner_step(
                 7,
+                "2026-12-22T09:03:30Z",
+                "gemini-4-carbon-high",
+                150,
+                950,
+                40,
+                [{"name": "invoke_subagent", "args": {"TypeName": "factory-worker", "Role": "Worker 3 Replacement", "Model": "Gemini Hydrogen (High)"}}],
+            ),
+            _spawn_result_step(8, "2026-12-22T09:03:31Z", "conv-w3-replace", t_w3_replace),
+            _planner_step(
+                9,
                 "2026-12-22T09:04:50Z",
                 "gemini-4-carbon-high",
                 200,
@@ -993,9 +1027,9 @@ def _build_fixture_workspace(root: Path) -> dict[str, Any]:
                 70,
                 [{"name": "invoke_subagent", "args": {"TypeName": "factory-worker", "Role": "Worker 2 Rework", "Model": "Gemini Hydrogen (High)"}}],
             ),
-            _spawn_result_step(8, "2026-12-22T09:04:51Z", "conv-rework", t_rework),
+            _spawn_result_step(10, "2026-12-22T09:04:51Z", "conv-rework", t_rework),
             _planner_step(
-                9,
+                11,
                 "2026-12-22T09:05:50Z",
                 "gemini-4-carbon-high",
                 250,
@@ -1003,9 +1037,9 @@ def _build_fixture_workspace(root: Path) -> dict[str, Any]:
                 60,
                 [{"name": "invoke_subagent", "args": {"TypeName": "factory-verifier", "Role": "Verifier", "Model": "Gemini Hydrogen (Medium)"}}],
             ),
-            _spawn_result_step(10, "2026-12-22T09:05:51Z", "conv-ver", t_ver),
+            _spawn_result_step(12, "2026-12-22T09:05:51Z", "conv-ver", t_ver),
             _planner_step(
-                11,
+                13,
                 "2026-12-22T09:05:55Z",
                 "gemini-4-carbon-high",
                 220,
@@ -1013,9 +1047,9 @@ def _build_fixture_workspace(root: Path) -> dict[str, Any]:
                 55,
                 [{"name": "invoke_subagent", "args": {"TypeName": "factory-tester", "Role": "Tester", "Model": "Gemini Hydrogen (High)"}}],
             ),
-            _spawn_result_step(12, "2026-12-22T09:05:56Z", "conv-tst", t_tst),
+            _spawn_result_step(14, "2026-12-22T09:05:56Z", "conv-tst", t_tst),
             _planner_step(
-                13,
+                15,
                 "2026-12-22T09:06:50Z",
                 "gemini-4-carbon-high",
                 210,
@@ -1023,9 +1057,9 @@ def _build_fixture_workspace(root: Path) -> dict[str, Any]:
                 45,
                 [{"name": "invoke_subagent", "args": {"TypeName": "factory-evaluator", "Role": "Evaluator", "Model": "Gemini Carbon (Medium)"}}],
             ),
-            _spawn_result_step(14, "2026-12-22T09:06:51Z", "conv-eval", t_eval),
+            _spawn_result_step(16, "2026-12-22T09:06:51Z", "conv-eval", t_eval),
             _planner_step(
-                15,
+                17,
                 "2026-12-22T09:07:30Z",
                 "gemini-4-carbon-high",
                 180,
@@ -1033,7 +1067,7 @@ def _build_fixture_workspace(root: Path) -> dict[str, Any]:
                 40,
                 [{"name": "send_message", "args": {"Recipient": "conv-w1", "Message": "Rework [w1]: handle empty list"}}],
             ),
-            _planner_step(16, "2026-12-22T09:08:00Z", "gemini-4-carbon-high", 100, 1500, 33),
+            _planner_step(18, "2026-12-22T09:08:00Z", "gemini-4-carbon-high", 100, 1500, 33),
         ],
     )
 
@@ -1144,6 +1178,17 @@ def _build_fixture_workspace(root: Path) -> dict[str, Any]:
             "first_seen": "2026-12-22T09:03:00Z",
             "last_seen": "2026-12-22T09:03:05Z",
         },
+        "conv-w3-replace": {
+            "transcript_path": str(t_w3_replace),
+            "model": "gemini-4-hydrogen-high",
+            "sprint_id": "003",
+            "phase": "WORKERS",
+            "retry_count": 0,
+            "node": "worker_3",
+            "branch": "factory/003-w3",
+            "first_seen": "2026-12-22T09:04:00Z",
+            "last_seen": "2026-12-22T09:04:05Z",
+        },
         "conv-rework": {
             "transcript_path": str(t_rework),
             "model": "gemini-4-hydrogen-high",
@@ -1201,27 +1246,30 @@ def _build_fixture_workspace(root: Path) -> dict[str, Any]:
             "conv-nested": t_nested,
             "conv-w2": t_w2,
             "conv-w3": t_w3,
+            "conv-w3-replace": t_w3_replace,
             "conv-rework": t_rework,
             "conv-ver": t_ver,
             "conv-tst": t_tst,
             "conv-eval": t_eval,
         },
         "expected": {
-            "fresh_input": 9160,
-            "cache_read": 14550,
-            "output": 2473,
-            "fresh_burn": 11633,
-            "total_context": 26183,
-            "cache_hit_pct": round(100 * 14550 / (9160 + 14550), 1),
+            "fresh_input": 9610,
+            "cache_read": 15600,
+            "output": 2563,
+            "fresh_burn": 12173,
+            "total_context": 27773,
+            "cache_hit_pct": round(100 * 15600 / (9610 + 15600), 1),
+            "failed_tokens": 850,
             "rework_tokens": 820,
-            "shared_fresh": 5323,
-            "story_alloc": {"S-01": 760, "S-02": 1520, "S-03": 3043},
-            "story_direct": {"S-01": 2840, "S-02": 2620, "S-03": 850},
+            "rework_and_failed_tokens": 1670,
+            "shared_fresh": 5513,
+            "story_alloc": {"S-01": 787, "S-02": 1575, "S-03": 3151},
+            "story_direct": {"S-01": 2840, "S-02": 2620, "S-03": 1200},
         },
     }
 
 
-@unittest.skipUnless(HAS_USAGE_BACKEND, "w1 token usage backend not yet merged")
+@unittest.skipUnless(HAS_V22_USAGE_BACKEND, "w1 v2.2 token usage backend not yet merged")
 class TestTokenUsageBackend(unittest.TestCase):
     def setUp(self) -> None:
         self.tmpdir = Path(tempfile.mkdtemp(prefix="sf-usage-test-"))
@@ -1291,6 +1339,22 @@ class TestTokenUsageBackend(unittest.TestCase):
         self.assertIn("usage", snap_corrupt)
         self.assertFalse(snap_corrupt["usage"]["available"])
 
+    def test_display_model_generic_parsing(self) -> None:
+        cases = {
+            "gemini-4-carbon-high": "Carbon (High)",
+            "gemini-4-hydrogen-medium": "Hydrogen (Medium)",
+            "claude-sonnet-5-5-medium": "Claude Sonnet 5.5 (Medium)",
+            "claude-opus-5-5-medium": "Claude Opus 5.5 (Medium)",
+            "gemini-2-5-pro-high": "Gemini 2.5 Pro (High)",
+            "": "Unknown",
+        }
+        for raw, expected in cases.items():
+            self.assertEqual(
+                factory_snapshot._display_model(raw),
+                expected,
+                f"Unexpected _display_model({raw!r})",
+            )
+
     def test_usage_contract_sums_attribution_allocation_statuses_and_privacy(self) -> None:
         fx = _build_fixture_workspace(self.tmpdir)
         ws = fx["ws"]
@@ -1307,16 +1371,15 @@ class TestTokenUsageBackend(unittest.TestCase):
             "by_agent",
             "by_model",
             "by_activity",
-            "by_attempt",
             "by_story",
             "by_sprint",
-            "by_tool",
             "timeline",
             "turns_by_session",
-            "gates",
-            "model_windows",
         ):
             self.assertIn(key, usage, f"Missing usage key: {key}")
+
+        for removed_key in REMOVED_USAGE_AGGREGATES:
+            self.assertNotIn(removed_key, usage, f"Removed v2.1 aggregate still present: {removed_key}")
 
         self.assertTrue(usage["available"])
         self.assertEqual(usage["sprint_id"], "003")
@@ -1328,18 +1391,24 @@ class TestTokenUsageBackend(unittest.TestCase):
         self.assertEqual(totals["fresh_burn"], exp["fresh_burn"])
         self.assertEqual(totals["total_context"], exp["total_context"])
         self.assertEqual(totals["cache_hit_pct"], exp["cache_hit_pct"])
+        self.assertEqual(totals["failed_tokens"], exp["failed_tokens"])
         self.assertEqual(totals["rework_tokens"], exp["rework_tokens"])
+        self.assertEqual(totals["rework_and_failed_tokens"], exp["rework_and_failed_tokens"])
+        self.assertEqual(
+            totals["failed_tokens"] + totals["rework_tokens"],
+            totals["rework_and_failed_tokens"],
+        )
         self.assertEqual(totals["story_points"], 7)
         self.assertIsInstance(totals["tokens_per_point"], int)
         self.assertLessEqual(abs(totals["tokens_per_point"] - exp["fresh_burn"] / 7), 1)
         self.assertAlmostEqual(
             totals["rework_pct"],
-            round(100 * exp["rework_tokens"] / exp["fresh_burn"], 1),
+            round(100 * exp["rework_and_failed_tokens"] / exp["fresh_burn"], 1),
             places=1,
         )
 
-        # Sum identities across every aggregation dimension (fresh_burn & total_context)
-        for dim in ("by_agent", "by_stage", "by_activity", "by_model", "by_attempt"):
+        # Sum identities across every retained aggregation dimension (fresh_burn & total_context)
+        for dim in ("by_agent", "by_stage", "by_activity", "by_model"):
             rows = usage[dim]
             self.assertTrue(rows, f"Expected non-empty {dim}")
             self.assertEqual(
@@ -1362,15 +1431,29 @@ class TestTokenUsageBackend(unittest.TestCase):
                 expected_hit = round(100 * row["cache_read"] / denom, 1) if denom else 0.0
                 self.assertEqual(row["cache_hit_pct"], expected_hit)
 
-        # by_agent sorting, Orchestrator, nested spawn, FAILED, RESUMED, DONE, attempt=2
+        # by_agent sorting, Orchestrator, nested spawn, FAILED, replacement DONE (not rework), RESUMED, attempt=2
         by_agent = usage["by_agent"]
         self.assertEqual(
             [a["fresh_burn"] for a in by_agent],
             sorted([a["fresh_burn"] for a in by_agent], reverse=True),
         )
         agents = {a["session_id"]: a for a in by_agent}
-        for sid in ("conv-orch", "conv-w1", "conv-nested", "conv-w2", "conv-w3", "conv-rework", "conv-ver", "conv-tst", "conv-eval"):
+        for sid in (
+            "conv-orch",
+            "conv-w1",
+            "conv-nested",
+            "conv-w2",
+            "conv-w3",
+            "conv-w3-replace",
+            "conv-rework",
+            "conv-ver",
+            "conv-tst",
+            "conv-eval",
+        ):
             self.assertIn(sid, agents, f"Missing agent session: {sid}")
+        for agent in by_agent:
+            self.assertIn("is_rework", agent)
+            self.assertIn("failure_reason", agent)
         self.assertTrue(agents["conv-orch"]["is_orchestrator"])
         self.assertEqual(agents["conv-orch"]["role"], "Orchestrator")
         self.assertEqual(agents["conv-orch"]["node"], "orchestrator")
@@ -1382,16 +1465,38 @@ class TestTokenUsageBackend(unittest.TestCase):
         self.assertEqual(agents["conv-w2"]["status"], "DONE")
         self.assertEqual(agents["conv-w3"]["status"], "FAILED")
         self.assertEqual(agents["conv-w3"]["fresh_burn"], 850)
+        self.assertFalse(agents["conv-w3"]["is_rework"])
+        self.assertTrue(bool(agents["conv-w3"]["failure_reason"]))
+        # Replacement run after 429 started at retry_count == 0 outside REWORK must NOT be counted as rework
+        self.assertEqual(agents["conv-w3-replace"]["status"], "DONE")
+        self.assertEqual(agents["conv-w3-replace"]["attempt"], 1)
+        self.assertFalse(agents["conv-w3-replace"]["is_rework"])
+        # True rework run
         self.assertEqual(agents["conv-rework"]["attempt"], 2)
-        self.assertEqual(agents["conv-nested"]["activity"], "Dev")
+        self.assertTrue(agents["conv-rework"]["is_rework"])
+        self.assertIn(agents["conv-nested"]["activity"], {"Dev", "Develop"})
 
-        # DAG ordering for by_stage and full 5-activity coverage
+        # DAG ordering for by_stage, rework_tokens/failed_tokens/activity per stage, and 5-activity coverage
         stage_nodes = [s["node"] for s in usage["by_stage"]]
         order_idx = [EXPECTED_11_NODES.index(n) for n in stage_nodes]
         self.assertEqual(order_idx, sorted(order_idx))
-        self.assertEqual(
-            {a["activity"] for a in usage["by_activity"]},
-            {"Dev", "Test", "Verify", "Review", "Orchestration"},
+        stages = {s["node"]: s for s in usage["by_stage"]}
+        for st_row in usage["by_stage"]:
+            self.assertIn("rework_tokens", st_row)
+            self.assertIn("failed_tokens", st_row)
+            self.assertIn("activity", st_row)
+        self.assertEqual(stages["worker_2"]["rework_tokens"], 820)
+        self.assertEqual(stages["worker_2"]["failed_tokens"], 0)
+        self.assertEqual(stages["worker_3"]["rework_tokens"], 0)
+        self.assertEqual(stages["worker_3"]["failed_tokens"], 850)
+
+        acts = {a["activity"] for a in usage["by_activity"]}
+        self.assertIn(
+            acts,
+            (
+                {"Dev", "Test", "Verify", "Review", "Orchestration"},
+                {"Develop", "Test", "Verify", "Review", "Orchestrate"},
+            ),
         )
 
         # Story allocation exactness with non-zero remainder -> largest-points story
@@ -1405,15 +1510,13 @@ class TestTokenUsageBackend(unittest.TestCase):
             self.assertEqual(s["direct"], exp["story_direct"][sid])
             self.assertEqual(s["allocated"], exp["story_alloc"][sid])
 
-        # History + live sprint in by_sprint
-        sprint_ids = [sp["sprint_id"] for sp in usage["by_sprint"]]
-        self.assertIn("002", sprint_ids)
-        self.assertIn("003", sprint_ids)
-
-        # Tool attribution (turn 1 read_file -> turn 2 input_tokens=1200)
-        tools = {t["tool"]: t for t in usage["by_tool"]}
-        self.assertIn("read_file", tools)
-        self.assertGreaterEqual(tools["read_file"]["fresh_input"], 1200)
+        # History + live sprint in by_sprint (with failed_tokens)
+        sprints_by_id = {sp["sprint_id"]: sp for sp in usage["by_sprint"]}
+        self.assertIn("002", sprints_by_id)
+        self.assertIn("003", sprints_by_id)
+        self.assertIn("failed_tokens", sprints_by_id["002"])
+        self.assertEqual(sprints_by_id["003"]["failed_tokens"], 850)
+        self.assertEqual(sprints_by_id["003"]["rework_tokens"], 820)
 
         # Timeline monotonic and ends at totals
         timeline = usage["timeline"]
@@ -1424,18 +1527,8 @@ class TestTokenUsageBackend(unittest.TestCase):
             self.assertLessEqual(prev["cumulative_fresh"], curr["cumulative_fresh"])
             self.assertLessEqual(prev["cumulative_total"], curr["cumulative_total"])
 
-        # Turns, gates, and model_windows
+        # Turns present
         self.assertIn("conv-w1", usage["turns_by_session"])
-        self.assertEqual({g["node"] for g in usage["gates"]}, {"verifier", "tester", "evaluator"})
-        gates = {g["node"]: g for g in usage["gates"]}
-        self.assertEqual(gates["verifier"]["fresh_burn"], 480)
-        self.assertEqual(gates["tester"]["fresh_burn"], 610)
-        self.assertEqual(gates["evaluator"]["fresh_burn"], 1040)
-        for gate in gates.values():
-            self.assertIsInstance(gate["defects_caught"], int)
-            self.assertGreaterEqual(gate["defects_caught"], 0)
-        self.assertTrue(usage["model_windows"])
-        self.assertTrue(all(isinstance(v, int) and v > 0 for v in usage["model_windows"].values()))
 
         # Privacy: snapshot usage and token ledger contain no paths or transcript_path
         usage_json = json.dumps(usage)
@@ -1453,6 +1546,10 @@ class TestTokenUsageBackend(unittest.TestCase):
         for tx_path in fx["transcripts"].values():
             self.assertNotIn(str(tx_path), ledger_text)
         self.assertIn('"003"', ledger_text)
+        ledger_data = json.loads(ledger_text)
+        ledger_003 = {row["sprint_id"]: row for row in ledger_data["sprints"]}["003"]
+        self.assertEqual(ledger_003["failed_tokens"], 850)
+        self.assertEqual(ledger_003["rework_tokens"], 820)
 
     def test_zero_points_story_allocation_splits_equally_with_exact_sum(self) -> None:
         fx = _build_fixture_workspace(self.tmpdir)
@@ -1521,7 +1618,7 @@ class TestTokenUsageBackend(unittest.TestCase):
         self.assertNotIn("transcript_path", ledger_text)
         self.assertIn('"003"', ledger_text)
 
-    def test_mcp_server_version_2_1_0(self) -> None:
+    def test_mcp_server_version_2_2_0(self) -> None:
         mod = _load_mcp_module()
         buf = io.StringIO()
         with redirect_stdout(buf):
@@ -1530,7 +1627,7 @@ class TestTokenUsageBackend(unittest.TestCase):
                 self.data_dir,
             )
         res = json.loads(buf.getvalue().strip())
-        self.assertEqual(res["result"]["serverInfo"]["version"], "2.1.0")
+        self.assertEqual(res["result"]["serverInfo"]["version"], "2.2.0")
 
 
 @unittest.skipUnless(HAS_HOOK_USAGE_REGISTRY, "w1 hook usage registry not yet merged")
@@ -1596,8 +1693,83 @@ class TestHookUsageRegistry(unittest.TestCase):
         reg3 = json.loads(reg_path.read_text(encoding="utf-8"))
         self.assertIn("conv-abc", reg3)
 
+    @unittest.skipUnless(HAS_V22_HOOK_H1, "w1 H1 hook gitignore guard not yet merged")
+    def test_h1_gitignore_guard_skips_unignored_repo_and_writes_when_ignored(self) -> None:
+        git_ws = self.tmpdir / "git_repo"
+        git_ws.mkdir(parents=True)
+        subprocess.run(
+            ["git", "init", "-b", "main", str(git_ws)],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        (git_ws / ".factory").mkdir(parents=True)
+        (git_ws / ".factory" / "state.json").write_text(
+            json.dumps({"sprint_id": "005", "phase": "WORKERS", "retry_count": 0}),
+            encoding="utf-8",
+        )
+        reg_path = git_ws / ".factory" / "usage_sessions.json"
+        tx_path = str(self.tmpdir / "git_tx" / "transcript.jsonl")
+        payload = {
+            "cwd": str(git_ws),
+            "conversationId": "conv-h1",
+            "transcriptPath": tx_path,
+            "modelName": "gemini-4-hydrogen-high",
+        }
 
-class TestMonitorUiUsageV21(unittest.TestCase):
+        # 1. Not gitignored -> hook must skip creating usage_sessions.json while preserving protojson output.
+        for evt, extra, expected_out in (
+            ("PreToolUse", {"toolCall": {"name": "read_file", "args": {"Path": "README.md"}}}, {"decision": "allow"}),
+            ("PostToolUse", {"toolCall": {"name": "read_file", "args": {"Path": "README.md"}}}, {}),
+            ("Stop", {"terminationReason": "COMPLETE"}, {"decision": "allow"}),
+        ):
+            rc, out, _ = self._invoke_in_process({**payload, "hookEventName": evt, **extra})
+            self.assertEqual(rc, 0)
+            self.assertEqual(out, expected_out)
+            self.assertFalse(reg_path.exists(), f"Registry must NOT be written when unignored ({evt})")
+
+        # 2. Explicitly gitignored -> hook must write usage_sessions.json cleanly.
+        (git_ws / ".gitignore").write_text(".factory/usage_sessions.json\n", encoding="utf-8")
+        rc, out, _ = self._invoke_in_process(
+            {**payload, "hookEventName": "PreToolUse", "toolCall": {"name": "read_file", "args": {"Path": "README.md"}}}
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, {"decision": "allow"})
+        self.assertTrue(reg_path.is_file(), "Registry should be written once gitignored")
+        reg = json.loads(reg_path.read_text(encoding="utf-8"))
+        self.assertIn("conv-h1", reg)
+
+        # 3. Directory-level `.factory/` in .gitignore works on the fast path too.
+        git_ws2 = self.tmpdir / "git_repo_dir_ignore"
+        git_ws2.mkdir(parents=True)
+        subprocess.run(
+            ["git", "init", "-b", "main", str(git_ws2)],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        (git_ws2 / ".factory").mkdir(parents=True)
+        (git_ws2 / ".gitignore").write_text(".factory/\n", encoding="utf-8")
+        rc2, out2, _ = self._invoke_in_process(
+            {
+                "cwd": str(git_ws2),
+                "conversationId": "conv-h1-dir",
+                "transcriptPath": tx_path,
+                "modelName": "gemini-4-hydrogen-high",
+                "hookEventName": "Stop",
+                "terminationReason": "COMPLETE",
+            }
+        )
+        self.assertEqual(rc2, 0)
+        self.assertEqual(out2, {"decision": "allow"})
+        reg2_path = git_ws2 / ".factory" / "usage_sessions.json"
+        self.assertTrue(reg2_path.is_file(), "Registry should be written when .factory/ is gitignored")
+        self.assertIn("conv-h1-dir", json.loads(reg2_path.read_text(encoding="utf-8")))
+
+
+class TestMonitorUiUsageV22(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.html = UI_HTML.read_text(encoding="utf-8")
@@ -1621,33 +1793,83 @@ class TestMonitorUiUsageV21(unittest.TestCase):
         ]
         self.assertEqual(found_urls, [], f"Unexpected external URLs outside bundled SDK: {found_urls}")
 
-    @unittest.skipUnless(HAS_UI_USAGE, "w2 token usage UI not yet merged")
-    def test_usage_hud_lenses_toggle_tab_and_all_12_charts(self) -> None:
-        for hook in ('id="usage-hud"', 'id="usage-kpis"', 'id="usage-metric-toggle"', 'data-tab="usage"'):
-            self.assertIn(hook, self.html, f"Missing required usage UI hook: {hook}")
+    @unittest.skipUnless(HAS_V22_UI_USAGE, "w2 v2.2 simplified usage UI not yet merged")
+    def test_v22_simplified_ui_hooks_absence_of_bloat_and_demo_reconciliation(self) -> None:
+        for hook in (
+            'id="usage-hud"',
+            'id="usage-summary-toggle"',
+            'id="usage-waste-link"',
+            'id="usage-quota-banner"',
+            'id="usage-details"',
+            'data-tab="usage"',
+            "No token data yet. Start a sprint to see usage.",
+            "__sfUsage",
+        ):
+            self.assertIn(hook, self.html, f"Missing required v2.2 usage UI hook: {hook}")
 
-        for lens in EXPECTED_USAGE_LENSES:
-            self.assertIn(f'data-lens="{lens}"', self.html, f"Missing lens button: {lens}")
-        for lbl in EXPECTED_USAGE_LENS_LABELS:
-            self.assertIn(lbl, self.html, f"Missing lens label: {lbl}")
+        for tab in EXPECTED_V22_USAGE_TABS:
+            self.assertIn(f'data-usage-tab="{tab}"', self.html, f"Missing v2.2 details tab: {tab}")
 
-        for chart_id in EXPECTED_USAGE_CHARTS:
-            self.assertIn(f'data-chart="{chart_id}"', self.html, f"Missing catalog chart: {chart_id}")
-
-        self.assertIn("No usage data yet", self.html)
+        for removed in (
+            'data-lens="',
+            'id="usage-metric-toggle"',
+            'data-chart="',
+            "Fresh Burn",
+            "Rework tax",
+            "Cost-per-story-point",
+            "Failed-agent cost",
+        ):
+            self.assertNotIn(removed, self.html, f"Removed v2.1 bloat still present: {removed}")
 
         m = re.search(r"<script>(.*)</script>", self.html, re.DOTALL)
         self.assertIsNotNone(m)
         node_bin = shutil.which("node")
         if node_bin and m is not None:
+            script_body = m.group(1)
             proc = subprocess.run(
                 [node_bin, "--check", "-"],
-                input=m.group(1),
+                input=script_body,
                 text=True,
                 capture_output=True,
                 timeout=10,
             )
             self.assertEqual(proc.returncode, 0, f"monitor.html JS syntax error: {proc.stderr}")
+
+            fn_start = script_body.index("var yd=[")
+            fn_end = script_body.index("function renderKanban(")
+            demo_check = (
+                "const pa = { object: () => ({ passthrough: () => ({}) }), boolean: () => ({ optional: () => ({}) }) };\n"
+                + script_body[fn_start:fn_end]
+                + """
+const assert = require("assert");
+assert.ok(globalThis.__sfUsage && typeof globalThis.__sfUsage.buildDemoUsage === "function", "Missing __sfUsage.buildDemoUsage");
+const demo = globalThis.__sfUsage.buildDemoUsage();
+assert.strictEqual(demo.available, true);
+for (const k of ["gates", "by_tool", "model_windows", "by_attempt"]) {
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(demo, k), false, "Removed key present in demo: " + k);
+}
+const sumFresh = (rows) => (rows || []).reduce((acc, r) => acc + (r.fresh_burn || 0), 0);
+assert.strictEqual(sumFresh(demo.by_agent), demo.totals.fresh_burn);
+assert.strictEqual(sumFresh(demo.by_stage), demo.totals.fresh_burn);
+assert.strictEqual(sumFresh(demo.by_activity), demo.totals.fresh_burn);
+assert.strictEqual(sumFresh(demo.by_model), demo.totals.fresh_burn);
+assert.strictEqual(
+  (demo.totals.failed_tokens || 0) + (demo.totals.rework_tokens || 0),
+  demo.totals.rework_and_failed_tokens
+);
+"""
+            )
+            eval_proc = subprocess.run(
+                [node_bin, "-e", demo_check],
+                text=True,
+                capture_output=True,
+                timeout=10,
+            )
+            self.assertEqual(
+                eval_proc.returncode,
+                0,
+                f"Demo usage reconciliation failed in Node: {eval_proc.stderr}",
+            )
 
 
 if __name__ == "__main__":
