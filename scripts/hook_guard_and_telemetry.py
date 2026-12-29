@@ -100,14 +100,14 @@ def _current_git_branch(root: Path | None) -> str:
     return ""
 
 
-def _infer_node(branch: str, root: Path | None = None) -> str:
+def _infer_node(branch: str, root: Path | None = None, state_data: dict[str, Any] | None = None) -> str:
     env_node = os.environ.get("FACTORY_NODE", "").strip()
     if env_node:
         return env_node
     m = re.search(r"-w([1-3])(?:-|$)", branch)
     if m:
         return f"worker_{m.group(1)}"
-    phase = _active_phase(root)
+    phase = _active_phase(root, state_data)
     if phase == "FOUNDATION":
         return "foundation"
     if phase == "INTEGRATION":
@@ -145,6 +145,7 @@ def _emit_telemetry(
     tool_name: str,
     target: str,
     status: str,
+    state_data: dict[str, Any] | None = None,
 ) -> None:
     if not root:
         return
@@ -156,7 +157,7 @@ def _emit_telemetry(
     record = {
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "event": event_name,
-        "node": _infer_node(branch, root),
+        "node": _infer_node(branch, root, state_data),
         "branch": branch or "unknown",
         "tool": tool_name or event_name,
         "target": target,
@@ -191,8 +192,55 @@ def _read_active_state(root: Path | None) -> dict[str, Any]:
     return {}
 
 
-def _active_phase(root: Path | None) -> str:
-    return str(_read_active_state(root).get("phase") or "").strip().upper()
+def _active_phase(root: Path | None, state_data: dict[str, Any] | None = None) -> str:
+    state = state_data if isinstance(state_data, dict) else _read_active_state(root)
+    return str(state.get("phase") or "").strip().upper()
+
+
+_GITIGNORE_FACTORY_ENTRIES = frozenset({
+    ".factory/",
+    ".factory",
+    "/.factory/",
+    "/.factory",
+    ".factory/usage_sessions.json",
+    "/.factory/usage_sessions.json",
+    "usage_sessions.json",
+})
+
+
+def _is_usage_registry_ignored(root: Path) -> bool:
+    """Return True if safe to write .factory/usage_sessions.json (non-Git dir or gitignored)."""
+    if not (root / ".git").exists():
+        return True
+
+    gitignore_file = root / ".gitignore"
+    if gitignore_file.is_file():
+        try:
+            matched_ignore = False
+            has_negation = False
+            for raw_line in gitignore_file.read_text(encoding="utf-8", errors="replace").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("!"):
+                    has_negation = True
+                    continue
+                if line in _GITIGNORE_FACTORY_ENTRIES:
+                    matched_ignore = True
+            if matched_ignore and not has_negation:
+                return True
+        except OSError:
+            pass
+
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(root), "check-ignore", "-q", ".factory/usage_sessions.json"],
+            capture_output=True,
+            timeout=1.5,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
 
 
 def _normalize_transcript_path(raw: Any) -> str:
@@ -221,6 +269,8 @@ def _update_usage_session(
     conv_id = str(payload.get("conversationId") or payload.get("conversation_id") or "").strip()
     if not conv_id:
         return
+    if not _is_usage_registry_ignored(root):
+        return
 
     try:
         state = state_data if isinstance(state_data, dict) else _read_active_state(root)
@@ -231,7 +281,7 @@ def _update_usage_session(
         except (TypeError, ValueError):
             retry_count = 0
 
-        node = _infer_node(branch, root)
+        node = _infer_node(branch, root, state)
         model = str(payload.get("modelName") or payload.get("model") or "").strip()
         transcript_path = _normalize_transcript_path(
             payload.get("transcriptPath") or payload.get("transcript_path") or ""
@@ -319,6 +369,7 @@ def _check_pre_tool_guard(
     args: dict[str, Any],
     branch: str,
     root: Path | None = None,
+    state_data: dict[str, Any] | None = None,
 ) -> str | None:
     all_strings = _extract_strings(args)
     joined = "\n".join(all_strings)
@@ -335,7 +386,7 @@ def _check_pre_tool_guard(
 
     # 2. Blind Holdouts protection for file/shell tools in worker contexts
     role = os.environ.get("FACTORY_ROLE", "").strip().lower()
-    phase = _active_phase(root)
+    phase = _active_phase(root, state_data)
     is_worker_context = (
         role == "worker"
         or bool(WORKER_BRANCH_RE.match(branch))
@@ -378,34 +429,35 @@ def main() -> int:
     )
 
     root = _find_workspace_root(payload)
+    state_data = _read_active_state(root)
     branch = _current_git_branch(root)
     target = _extract_target(tool_name, tool_args)
-    _update_usage_session(root, payload, branch)
+    _update_usage_session(root, payload, branch, state_data=state_data)
 
     if event_name == "PreToolUse":
-        deny_reason = _check_pre_tool_guard(tool_name, tool_args, branch, root)
+        deny_reason = _check_pre_tool_guard(tool_name, tool_args, branch, root, state_data=state_data)
         if deny_reason:
-            _emit_telemetry(root, "PreToolUse", branch, tool_name, target, "DENY")
+            _emit_telemetry(root, "PreToolUse", branch, tool_name, target, "DENY", state_data=state_data)
             sys.stdout.write(json.dumps({"decision": "deny", "reason": deny_reason}) + "\n")
             if known_args.strict_exit:
                 sys.stderr.write(deny_reason + "\n")
                 return 2
             return 0
 
-        _emit_telemetry(root, "PreToolUse", branch, tool_name, target, "RUN")
+        _emit_telemetry(root, "PreToolUse", branch, tool_name, target, "RUN", state_data=state_data)
         sys.stdout.write(json.dumps({"decision": "allow"}) + "\n")
         return 0
 
     if event_name == "PostToolUse":
         has_err = bool(payload.get("error"))
-        _emit_telemetry(root, "PostToolUse", branch, tool_name, target, "ERR" if has_err else "OK")
+        _emit_telemetry(root, "PostToolUse", branch, tool_name, target, "ERR" if has_err else "OK", state_data=state_data)
         sys.stdout.write("{}\n")
         return 0
 
     if event_name == "Stop":
         reason = str(payload.get("terminationReason") or "STOP")
         has_err = bool(payload.get("error")) or reason == "ERROR"
-        _emit_telemetry(root, "Stop", branch, "Stop", reason, "ERR" if has_err else "OK")
+        _emit_telemetry(root, "Stop", branch, "Stop", reason, "ERR" if has_err else "OK", state_data=state_data)
         sys.stdout.write(json.dumps({"decision": "allow"}) + "\n")
         return 0
 

@@ -17,7 +17,6 @@ from urllib.parse import unquote, urlparse
 
 MAX_DIFF_CHARS = 16000
 RUNNING_RECENCY_SECONDS = 120.0
-DEFAULT_MODEL_WINDOW = 1_000_000
 MAX_TRANSCRIPT_CACHE_ENTRIES = 256
 
 DAG_NODES_META: list[tuple[str, str, str]] = [
@@ -45,7 +44,7 @@ _SHARED_STORY_NODES = {
     "staging_merge",
     "merge_gate",
 }
-_ACTIVITY_ORDER = ("Dev", "Test", "Verify", "Review", "Orchestration")
+_ACTIVITY_ORDER = ("Dev", "Verify", "Test", "Review", "Orchestration")
 _DONE_PHASES = {"DONE", "MERGED", "COMPLETED"}
 _NODE_DEFAULT_PHASE = {
     "orchestrator": "PLANNING",
@@ -66,11 +65,13 @@ _MODEL_DISPLAY_MAP = {
     "gemini-4-hydrogen-high": "Hydrogen (High)",
     "gemini-4-hydrogen-medium": "Hydrogen (Medium)",
 }
-_STATIC_MODEL_WINDOWS: dict[str, int] = {
-    "Carbon (High)": 1_000_000,
-    "Carbon (Medium)": 1_000_000,
-    "Hydrogen (High)": 1_000_000,
-    "Hydrogen (Medium)": 1_000_000,
+_TIER_SUFFIX_MAP = {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "XHigh",
+    "max": "Max",
+    "turbo": "Turbo",
 }
 
 _CONV_ID_RE = re.compile(r'"conversationId"\s*:\s*"([^"]+)"')
@@ -693,13 +694,35 @@ def _metrics_dict(fresh_input: int, cache_read: int, output: int, turns: int) ->
 
 def _display_model(model_raw: str) -> str:
     raw = (model_raw or "").strip()
-    if not raw:
+    if not raw or raw.lower() == "unknown":
         return "Unknown"
+    if " " in raw and not re.search(r"[-_]", raw):
+        return raw
     low = raw.lower()
     if low in _MODEL_DISPLAY_MAP:
         return _MODEL_DISPLAY_MAP[low]
-    stripped = low[len("gemini-4-"):] if low.startswith("gemini-4-") else low
-    return stripped.replace("-", " ").title()
+    if low.startswith("gemini-4-") and not re.match(r"^gemini-4-\d+-", low):
+        low = low[len("gemini-4-"):]
+    tokens = [t for t in re.split(r"[-_]+", low) if t]
+    if not tokens:
+        return "Unknown"
+    tier = ""
+    if len(tokens) > 1 and tokens[-1] in _TIER_SUFFIX_MAP:
+        tier = _TIER_SUFFIX_MAP[tokens.pop()]
+    formatted: list[str] = []
+    digit_run: list[str] = []
+    for tok in tokens:
+        if tok.isdigit():
+            digit_run.append(tok)
+        else:
+            if digit_run:
+                formatted.append(".".join(digit_run))
+                digit_run = []
+            formatted.append(tok.title() if tok.isalpha() else tok)
+    if digit_run:
+        formatted.append(".".join(digit_run))
+    name = " ".join(formatted)
+    return f"{name} ({tier})" if tier else name
 
 
 def _unquote_arg(val: Any) -> str:
@@ -808,6 +831,15 @@ def _infer_child_node(
     return "worker_1"
 
 
+def _classify_failure_reason(text: str) -> str:
+    up = (text or "").upper()
+    if any(tok in up for tok in ("RESOURCE_EXHAUSTED", "429", "QUOTA", "RATE_LIMIT", "RATE LIMIT")):
+        return "429 quota"
+    if "TIMEOUT" in up or "TIMED OUT" in up:
+        return "timeout"
+    return "error"
+
+
 def _step_has_error_marker(step: dict[str, Any]) -> bool:
     status = str(step.get("status") or "").strip().upper()
     step_type = str(step.get("type") or "").strip().upper()
@@ -877,10 +909,12 @@ def _empty_parsed_transcript(path_str: str) -> dict[str, Any]:
         "duration_s": 0,
         "mtime": 0.0,
         "last_step_is_error": False,
+        "error_reason": "",
         "has_final_response": False,
         "spawn_calls": [],
         "resumed_ids": [],
         "failed_ids": [],
+        "failed_reasons": {},
         "has_invoke_subagent": False,
     }
 
@@ -930,6 +964,7 @@ def parse_transcript(path: str | Path) -> dict[str, Any]:
     spawn_calls: list[dict[str, str]] = []
     resumed_ids: set[str] = set()
     failed_ids: set[str] = set()
+    failed_reasons: dict[str, str] = {}
     has_invoke_subagent = False
 
     n_steps = len(steps)
@@ -948,11 +983,18 @@ def parse_transcript(path: str | Path) -> dict[str, Any]:
             sender_val = m_sender.group(1).strip().lower() if m_sender else ""
             # Only attribute errors from system notices, never from child summary prose
             if not sender_val or sender_val == "system":
+                sys_reason = _classify_failure_reason(content)
                 for m_err in _SYS_ERR_ID_RE.finditer(content):
-                    failed_ids.add(m_err.group(1).strip())
+                    fcid = m_err.group(1).strip()
+                    failed_ids.add(fcid)
+                    if fcid not in failed_reasons or failed_reasons[fcid] == "error":
+                        failed_reasons[fcid] = sys_reason
                 if "RESOURCE_EXHAUSTED" in content or "encountered an error" in content:
                     for m_cid in _CONV_ID_RE.finditer(content):
-                        failed_ids.add(m_cid.group(1).strip())
+                        fcid = m_cid.group(1).strip()
+                        failed_ids.add(fcid)
+                        if fcid not in failed_reasons or failed_reasons[fcid] == "error":
+                            failed_reasons[fcid] = sys_reason
             continue
 
         if step_type != "PLANNER_RESPONSE":
@@ -1041,10 +1083,14 @@ def parse_transcript(path: str | Path) -> dict[str, Any]:
     duration_s = max(0, int((dt_end - dt_start).total_seconds())) if (dt_start and dt_end) else 0
 
     last_step_is_error = False
+    error_reason = ""
     has_final_response = False
     if steps:
         last_step = steps[-1]
         last_step_is_error = _step_has_error_marker(last_step)
+        if last_step_is_error:
+            err_blob = " ".join(str(last_step.get(k) or "") for k in ("status", "error", "content"))
+            error_reason = _classify_failure_reason(err_blob)
         last_type = str(last_step.get("type") or "").strip().upper()
         last_status = str(last_step.get("status") or "").strip().upper()
         last_tcs = last_step.get("tool_calls") if isinstance(last_step.get("tool_calls"), list) else []
@@ -1067,10 +1113,12 @@ def parse_transcript(path: str | Path) -> dict[str, Any]:
         "duration_s": duration_s,
         "mtime": st.st_mtime,
         "last_step_is_error": last_step_is_error,
+        "error_reason": error_reason,
         "has_final_response": has_final_response,
         "spawn_calls": spawn_calls,
         "resumed_ids": sorted(resumed_ids),
         "failed_ids": sorted(failed_ids),
+        "failed_reasons": failed_reasons,
         "has_invoke_subagent": has_invoke_subagent,
     }
     if len(_TRANSCRIPT_CACHE) >= MAX_TRANSCRIPT_CACHE_ENTRIES:
@@ -1115,6 +1163,7 @@ def resolve_children(
     parsed = parse_transcript(resolved_parent)
     resumed_set = set(parsed.get("resumed_ids") or [])
     failed_set = set(parsed.get("failed_ids") or [])
+    failed_reasons_map = parsed.get("failed_reasons") if isinstance(parsed.get("failed_reasons"), dict) else {}
     registry = _registry or {}
 
     children: list[dict[str, Any]] = []
@@ -1156,6 +1205,7 @@ def resolve_children(
             "depth": _depth,
             "resumed": cid in resumed_set,
             "failed_in_parent": cid in failed_set,
+            "failed_reason_in_parent": str(failed_reasons_map.get(cid) or ""),
         })
         if cpath_resolved and Path(cpath_resolved).is_file():
             children.extend(
@@ -1204,6 +1254,7 @@ def _read_token_ledger(root: Path) -> list[dict[str, Any]]:
             "story_points": _safe_int(item.get("story_points")),
             "tokens_per_point": _safe_int(item.get("tokens_per_point")),
             "rework_tokens": _safe_int(item.get("rework_tokens")),
+            "failed_tokens": _safe_int(item.get("failed_tokens")),
         })
     return clean
 
@@ -1242,6 +1293,7 @@ def write_token_ledger(root: Path, usage: dict[str, Any]) -> None:
         "story_points": _safe_int(totals.get("story_points")),
         "tokens_per_point": _safe_int(totals.get("tokens_per_point")),
         "rework_tokens": _safe_int(totals.get("rework_tokens")),
+        "failed_tokens": _safe_int(totals.get("failed_tokens")),
         "recorded_at": now_iso(),
     }
 
@@ -1276,6 +1328,7 @@ def write_token_ledger(root: Path, usage: dict[str, Any]) -> None:
             "story_points": _safe_int(it.get("story_points")),
             "tokens_per_point": _safe_int(it.get("tokens_per_point")),
             "rework_tokens": _safe_int(it.get("rework_tokens")),
+            "failed_tokens": _safe_int(it.get("failed_tokens")),
             "recorded_at": str(it.get("recorded_at") or ""),
         })
 
@@ -1308,29 +1361,6 @@ def _allocate_integer_pro_rata(pool: int, weights: list[int]) -> list[int]:
         largest_idx = max(range(len(eff_weights)), key=lambda i: (eff_weights[i], -i))
         shares[largest_idx] += rem
     return shares
-
-
-def _count_gate_defects(node_obj: Any) -> int:
-    if not isinstance(node_obj, dict):
-        return 0
-    count = 0
-    checks = node_obj.get("checks")
-    if isinstance(checks, list):
-        for ch in checks:
-            if isinstance(ch, str):
-                up = ch.upper()
-                if any(tok in up for tok in ("FAIL", "ERROR", "BLOCK", "VIOLAT")):
-                    count += 1
-            elif isinstance(ch, dict):
-                st = str(ch.get("status") or ch.get("result") or "").upper()
-                if ch.get("ok") is False or st in {"FAIL", "FAILED", "ERROR"}:
-                    count += 1
-    blocking = node_obj.get("blocking_issues")
-    if isinstance(blocking, list):
-        count += len(blocking)
-    if count == 0 and str(node_obj.get("status") or "").upper() == "FAIL":
-        count = 1
-    return count
 
 
 def build_usage(
@@ -1433,8 +1463,6 @@ def build_usage(
     agent_records: list[dict[str, Any]] = []
     turns_by_session: dict[str, list[dict[str, Any]]] = {}
     timeline_events: list[tuple[str, str, int, int, int, str]] = []
-    tool_calls_count: Counter[str] = Counter()
-    tool_fresh_input: Counter[str] = Counter()
 
     for sid in session_ids_ordered:
         is_orch = sid == orch_id
@@ -1499,7 +1527,6 @@ def build_usage(
         turns = parsed.get("turns") or []
         session_turn_rows: list[dict[str, Any]] = []
         turn_phase = reg_phase or _NODE_DEFAULT_PHASE.get(node, "WORKERS")
-        prev_tools: list[str] = []
         for t in turns:
             t_tools = list(t.get("tools") or [])
             t_in = _safe_int(t.get("fresh_input"))
@@ -1517,19 +1544,24 @@ def build_usage(
                 "tools": t_tools,
             })
             timeline_events.append((t_ts, sid, t_num, t_in + t_out, t_in + t_cache + t_out, turn_phase))
-            for tn in t_tools:
-                tool_calls_count[tn] += 1
-            if prev_tools:
-                shares = _allocate_integer_pro_rata(t_in, [1] * len(prev_tools))
-                for tn, sh in zip(prev_tools, shares):
-                    tool_fresh_input[tn] += sh
-            prev_tools = t_tools
 
         turns_by_session[sid] = session_turn_rows
         fi = _safe_int(parsed.get("fresh_input"))
         cr = _safe_int(parsed.get("cache_read"))
         out = _safe_int(parsed.get("output"))
         t_count = _safe_int(parsed.get("turn_count"))
+        is_failed = status == "FAILED"
+        is_rework = attempt > 1 or reg_phase == "REWORK"
+        if is_failed:
+            cand_reasons = [
+                str(parsed.get("error_reason") or "").strip(),
+                str(ch_meta.get("failed_reason_in_parent") or "").strip() if ch_meta else "",
+            ]
+            failure_reason = next((r for r in cand_reasons if r and r != "error"), "") or next(
+                (r for r in cand_reasons if r), "error"
+            )
+        else:
+            failure_reason = ""
         rec = {
             "session_id": sid,
             "role": role,
@@ -1540,11 +1572,13 @@ def build_usage(
             "activity": activity,
             "attempt": attempt,
             "status": status,
+            "is_rework": bool(is_rework),
+            "failure_reason": failure_reason,
             "started_at": str(parsed.get("started_at") or reg_ent.get("first_seen") or ""),
             "ended_at": str(parsed.get("ended_at") or reg_ent.get("last_seen") or ""),
             "duration_s": _safe_int(parsed.get("duration_s")),
             "is_orchestrator": is_orch,
-            "_is_rework": attempt > 1 or reg_phase == "REWORK",
+            "_is_failed": is_failed,
             **_metrics_dict(fi, cr, out, t_count),
         }
         agent_records.append(rec)
@@ -1558,8 +1592,10 @@ def build_usage(
     tot_out = sum(r["output"] for r in agent_records)
     tot_turns = sum(r["turns"] for r in agent_records)
     tot_metrics = _metrics_dict(tot_in, tot_cache, tot_out, tot_turns)
-    rework_tokens = sum(r["fresh_burn"] for r in agent_records if r["_is_rework"])
-    rework_pct = round(100.0 * rework_tokens / tot_metrics["fresh_burn"], 1) if tot_metrics["fresh_burn"] > 0 else 0.0
+    failed_tokens = sum(r["fresh_burn"] for r in agent_records if r["_is_failed"])
+    rework_tokens = sum(r["fresh_burn"] for r in agent_records if r["is_rework"] and not r["_is_failed"])
+    rework_and_failed_tokens = failed_tokens + rework_tokens
+    rework_pct = round(100.0 * rework_and_failed_tokens / tot_metrics["fresh_burn"], 1) if tot_metrics["fresh_burn"] > 0 else 0.0
 
     # by_agent (sorted by fresh_burn desc, stripping internal keys)
     by_agent = [
@@ -1577,8 +1613,15 @@ def build_usage(
 
     # by_stage (ordered by DAG order, only nodes with any usage)
     stage_acc: dict[str, list[int]] = {}
+    stage_rework: dict[str, int] = {}
+    stage_failed: dict[str, int] = {}
     for r in agent_records:
-        _acc(stage_acc, r["node"], r)
+        nid = r["node"]
+        _acc(stage_acc, nid, r)
+        if r["_is_failed"]:
+            stage_failed[nid] = stage_failed.get(nid, 0) + r["fresh_burn"]
+        elif r["is_rework"]:
+            stage_rework[nid] = stage_rework.get(nid, 0) + r["fresh_burn"]
     by_stage: list[dict[str, Any]] = []
     ordered_nodes = sorted(stage_acc.keys(), key=lambda n: (_DAG_NODE_INDEX.get(n, 999), n))
     for nid in ordered_nodes:
@@ -1589,7 +1632,10 @@ def build_usage(
             "node": nid,
             "label": _DAG_NODE_LABELS.get(nid, nid),
             "stage": _DAG_NODE_STAGES.get(nid, "Stage 3"),
+            "activity": _node_to_activity(nid),
             **_metrics_dict(fi, cr, out, tc),
+            "rework_tokens": stage_rework.get(nid, 0),
+            "failed_tokens": stage_failed.get(nid, 0),
         })
 
     # by_model
@@ -1617,16 +1663,6 @@ def build_usage(
     for act in _ACTIVITY_ORDER:
         fi, cr, out, tc = act_acc.get(act, [0, 0, 0, 0])
         by_activity.append({"activity": act, **_metrics_dict(fi, cr, out, tc)})
-
-    # by_attempt
-    att_acc: dict[int, list[int]] = {}
-    for r in agent_records:
-        _acc(att_acc, r["attempt"], r)
-    by_attempt: list[dict[str, Any]] = []
-    for att in sorted(att_acc.keys()):
-        fi, cr, out, tc = att_acc[att]
-        label = "First pass" if att == 1 else f"Retry {att - 1}"
-        by_attempt.append({"attempt": att, "label": label, **_metrics_dict(fi, cr, out, tc)})
 
     # by_story with exact integer pro-rata shared allocation
     raw_stories = backlog_dict.get("stories") if isinstance(backlog_dict.get("stories"), list) else []
@@ -1687,7 +1723,9 @@ def build_usage(
 
     totals = {
         **tot_metrics,
+        "failed_tokens": failed_tokens,
         "rework_tokens": rework_tokens,
+        "rework_and_failed_tokens": rework_and_failed_tokens,
         "rework_pct": rework_pct,
         "story_points": story_points_total,
         "tokens_per_point": tokens_per_point_total,
@@ -1719,17 +1757,11 @@ def build_usage(
         "story_points": story_points_total,
         "tokens_per_point": tokens_per_point_total,
         "rework_tokens": rework_tokens,
+        "failed_tokens": failed_tokens,
     }
     sprint_map = {row["sprint_id"]: row for row in _read_token_ledger(root)}
     sprint_map[active_sprint] = live_sprint_row
     by_sprint = [sprint_map[k] for k in sorted(sprint_map.keys())]
-
-    # by_tool
-    by_tool = [
-        {"tool": tn, "calls": int(cnt), "fresh_input": int(tool_fresh_input.get(tn, 0))}
-        for tn, cnt in tool_calls_count.items()
-    ]
-    by_tool.sort(key=lambda r: (-r["fresh_input"], -r["calls"], r["tool"]))
 
     # timeline (cumulative, time-ordered)
     timeline_events.sort(key=lambda item: (item[0] or "9999", item[1], item[2]))
@@ -1746,24 +1778,6 @@ def build_usage(
             "phase": t_phase,
         })
 
-    # gates
-    state_nodes = state_dict.get("nodes") if isinstance(state_dict.get("nodes"), dict) else {}
-    gates: list[dict[str, Any]] = []
-    for g_node in ("verifier", "tester", "evaluator"):
-        fi, _cr, out, _tc = stage_acc.get(g_node, [0, 0, 0, 0])
-        gates.append({
-            "node": g_node,
-            "fresh_burn": fi + out,
-            "defects_caught": _count_gate_defects(state_nodes.get(g_node)),
-        })
-
-    # model_windows
-    model_windows = dict(_STATIC_MODEL_WINDOWS)
-    for row in by_model:
-        md = row["model"]
-        if md not in model_windows:
-            model_windows[md] = DEFAULT_MODEL_WINDOW
-
     return {
         "available": True,
         "sprint_id": active_sprint,
@@ -1772,14 +1786,10 @@ def build_usage(
         "by_agent": by_agent,
         "by_model": by_model,
         "by_activity": by_activity,
-        "by_attempt": by_attempt,
         "by_story": by_story,
         "by_sprint": by_sprint,
-        "by_tool": by_tool,
         "timeline": timeline,
         "turns_by_session": turns_by_session,
-        "gates": gates,
-        "model_windows": model_windows,
     }
 
 
